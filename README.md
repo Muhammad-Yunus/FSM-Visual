@@ -18,7 +18,7 @@ Design deterministic hierarchical statecharts, validate hardware pin conflicts i
 
 <br />
 
-<a href="https://colab.research.google.com/github/YOUR_USERNAME/YOUR_REPO/blob/main/FSM_Visual_Colab_Runtime.ipynb" target="_blank" rel="noopener noreferrer">
+<a href="https://colab.research.google.com/github/Muhammad-Yunus/FSM-Visual/blob/main/FSM_Visual_Colab_Runtime.ipynb" target="_blank" rel="noopener noreferrer">
   <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" height="28" />
 </a>
 
