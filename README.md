@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/fsm-visual-icon.svg" alt="FSM Visual Logo" width="88" height="88" />
+
 # FSM Visual
 
 **Visual Finite State Machine Studio & Real-Time Firmware Compiler for Teensy 4.1 (i.MX RT1062)**
@@ -13,6 +15,12 @@ Design deterministic hierarchical statecharts, validate hardware pin conflicts i
 ![TypeScript](https://img.shields.io/badge/TypeScript-5%2F7-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Backend](https://img.shields.io/badge/Express-4.21-323130?style=flat-square&logo=express&logoColor=white)
 ![License](https://img.shields.io/badge/License-Apache_2.0-424242?style=flat-square)
+
+<br />
+
+<a href="https://colab.research.google.com/github/YOUR_USERNAME/YOUR_REPO/blob/main/FSM_Visual_Colab_Runtime.ipynb" target="_blank" rel="noopener noreferrer">
+  <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open In Colab" height="28" />
+</a>
 
 </div>
 
@@ -51,12 +59,14 @@ Tabular transition priority, guard expression audit, and transition class inspec
 
 ```text
 .
-├── docs/                                # Verified application screenshots for documentation
+├── docs/                                # App icon & verified application screenshots
+│   ├── fsm-visual-icon.svg
 │   ├── fsm-studio-split-view.png
 │   ├── fsm-studio-pin-mapping.png
 │   └── fsm-studio-state-matrix.png
+├── FSM_Visual_Colab_Runtime.ipynb       # Complete Google Colab runtime installer notebook
 ├── src/
-│   ├── assets/images/                   # Teensy 4.1 board visual reference assets
+│   ├── assets/images/                   # Official PJRC Teensy 4.1 top-down photograph
 │   ├── components/
 │   │   ├── BottomDockPanel.tsx          # Teensyduino CLI Build Log, Serial Monitor, Problems tabs
 │   │   ├── CodeEditorPanel.tsx          # Multi-file C++17 viewer (.cpp, pin_config.h, .ino)
