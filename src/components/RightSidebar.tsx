@@ -529,123 +529,359 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </p>
           </div>
 
-          {/* Real Official PJRC Teensy 4.1 Top-Down Photograph with Interactive Callout Pins */}
-          <div className="relative w-full h-[304px] rounded-[6px] border border-[#E1DFDD] bg-white flex flex-col items-center justify-center overflow-hidden shrink-0 px-2 pt-2 pb-7">
-            <img
-              src="/src/assets/images/teensy41_real_pjrc.jpg"
-              alt="Official PJRC Teensy 4.1 top-down microcontroller board photograph"
-              className="h-[258px] w-auto object-contain select-none pointer-events-none"
-            />
+          {/* Real Official PJRC Teensy 4.1 Top-Down Photograph with Pin Ruler & Exact SVG Leader Lines */}
+          {(() => {
+            const CARD_W = 294;
+            const CARD_H = 304;
+            // Exact aspect ratio of teensy41_real_pjrc.jpg (224 x 772)
+            const BOARD_W = 74;
+            const BOARD_H = Math.round((BOARD_W * 772) / 224); // 255px
+            const BOARD_TOP = 10;
+            const BOARD_LEFT = Math.round((CARD_W - BOARD_W) / 2); // 110px
+            const BOARD_RIGHT = BOARD_LEFT + BOARD_W; // 184px
 
-            {/* Left Side Interactive Callout Badges (pins 0..12, 24..32) */}
-            <div className="absolute left-1.5 top-2.5 bottom-8 flex flex-col justify-around pointer-events-auto max-w-[100px]">
-              {project.pins
-                .filter((p) => {
-                  const spec = findPinSpec(p.pinNumber);
-                  return spec?.boardSide === 'left';
-                })
-                .sort(
-                  (a, b) =>
-                    (findPinSpec(a.pinNumber)?.anchorY ?? 0) -
-                    (findPinSpec(b.pinNumber)?.anchorY ?? 0)
-                )
+            // Measured pixel centers inside 224x772 official PJRC photo
+            const PAD_START_Y = BOARD_TOP + BOARD_H * (39 / 772);
+            const PAD_END_Y = BOARD_TOP + BOARD_H * (748.55 / 772);
+            const LEFT_PAD_X = BOARD_LEFT + BOARD_W * (15 / 224);
+            const RIGHT_PAD_X = BOARD_LEFT + BOARD_W * (209 / 224);
+            const padY = (rowIdx: number) =>
+              PAD_START_Y + (rowIdx / 23) * (PAD_END_Y - PAD_START_Y);
+
+            const LEFT_LABELS = [
+              'G', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+              '11', '12', '3V', '24', '25', '26', '27', '28', '29', '30', '31', '32',
+            ];
+            const RIGHT_LABELS = [
+              '5V', 'G', '3V', '23', '22', '21', '20', '19', '18', '17', '16', '15',
+              '14', '13', 'G', '41', '40', '39', '38', '37', '36', '35', '34', '33',
+            ];
+
+            const pinTone = (cat: PinAssignment['category']) =>
+              cat === 'analog'
+                ? { border: '#C87D0A', bg: '#FFF4E5', text: '#9A5B00', line: '#C87D0A' }
+                : cat === 'i2c'
+                ? { border: '#6264A7', bg: '#F3F2F8', text: '#464775', line: '#6264A7' }
+                : cat === 'spi'
+                ? { border: '#0078D4', bg: '#EFF6FC', text: '#005A9E', line: '#0078D4' }
+                : cat === 'can'
+                ? { border: '#8764B8', bg: '#F4F0FA', text: '#5C3D8F', line: '#8764B8' }
+                : { border: '#008272', bg: '#E6F4F1', text: '#008272', line: '#008272' };
+
+            const getPinRow = (pin: PinAssignment, side: 'left' | 'right') => {
+              const raw = pin.pinNumber.split('/')[0].trim();
+              const arr = side === 'left' ? LEFT_LABELS : RIGHT_LABELS;
+              const idx = arr.indexOf(raw);
+              return idx >= 0 ? idx : 10;
+            };
+
+            const relaxStack = (items: Array<{ pin: PinAssignment; anchorY: number; badgeY: number }>) => {
+              const sorted = [...items].sort((a, b) => a.anchorY - b.anchorY);
+              const MIN_GAP = 42;
+              const MIN_Y = 30;
+              const MAX_Y = CARD_H - 54;
+              for (let i = 1; i < sorted.length; i++) {
+                if (sorted[i].badgeY - sorted[i - 1].badgeY < MIN_GAP) {
+                  sorted[i].badgeY = sorted[i - 1].badgeY + MIN_GAP;
+                }
+              }
+              if (sorted.length > 0 && sorted[sorted.length - 1].badgeY > MAX_Y) {
+                sorted[sorted.length - 1].badgeY = MAX_Y;
+                for (let i = sorted.length - 2; i >= 0; i--) {
+                  if (sorted[i + 1].badgeY - sorted[i].badgeY < MIN_GAP) {
+                    sorted[i].badgeY = sorted[i + 1].badgeY - MIN_GAP;
+                  }
+                }
+              }
+              if (sorted.length > 0 && sorted[0].badgeY < MIN_Y) {
+                sorted[0].badgeY = MIN_Y;
+              }
+              return sorted;
+            };
+
+            const leftItems = relaxStack(
+              project.pins
+                .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'left')
                 .map((pin) => {
-                  const isSel = selectedPinId === pin.id;
-                  const badgeTone =
-                    pin.category === 'analog'
-                      ? 'border-[#C87D0A] bg-[#FFF4E5] text-[#9A5B00]'
-                      : pin.category === 'i2c'
-                      ? 'border-[#6264A7] bg-[#F3F2F8] text-[#464775]'
-                      : 'border-[#008272] bg-[#E6F4F1] text-[#008272]';
+                  const y = padY(getPinRow(pin, 'left'));
+                  return { pin, anchorY: y, badgeY: y };
+                })
+            );
+            const rightItems = relaxStack(
+              project.pins
+                .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'right')
+                .map((pin) => {
+                  const y = padY(getPinRow(pin, 'right'));
+                  return { pin, anchorY: y, badgeY: y };
+                })
+            );
+            const bottomItems = project.pins.filter((p) => {
+              const spec = findPinSpec(p.pinNumber);
+              return !spec || spec.boardSide === 'bottom';
+            });
+
+            const BADGE_W = 86;
+            const BADGE_PAD = 4;
+
+            return (
+              <div
+                className="relative w-full rounded-[6px] border border-[#E1DFDD] bg-white overflow-hidden shrink-0 mx-auto"
+                style={{ width: `${CARD_W}px`, height: `${CARD_H}px` }}
+              >
+                {/* Official PJRC Real Teensy 4.1 Top-Down Photograph */}
+                <img
+                  src="/src/assets/images/teensy41_real_pjrc.jpg"
+                  alt="Official PJRC Teensy 4.1 top-down microcontroller board photograph"
+                  style={{
+                    left: `${BOARD_LEFT}px`,
+                    top: `${BOARD_TOP}px`,
+                    width: `${BOARD_W}px`,
+                    height: `${BOARD_H}px`,
+                  }}
+                  className="absolute object-contain select-none pointer-events-none"
+                />
+
+                {/* Exact SVG leader lines + solder pad anchor dots */}
+                <svg
+                  width={CARD_W}
+                  height={CARD_H}
+                  viewBox={`0 0 ${CARD_W} ${CARD_H}`}
+                  className="absolute inset-0 pointer-events-none z-10"
+                >
+                  {leftItems.map(({ pin, anchorY, badgeY }) => {
+                    const tone = pinTone(pin.category);
+                    const badgeEdgeX = BADGE_PAD + BADGE_W;
+                    const midX = badgeEdgeX + 6;
+                    return (
+                      <g key={`ll-${pin.id}`}>
+                        <path
+                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${LEFT_PAD_X} ${anchorY}`}
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth={2.8}
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${LEFT_PAD_X} ${anchorY}`}
+                          fill="none"
+                          stroke={tone.line}
+                          strokeWidth={1.15}
+                          strokeLinejoin="round"
+                        />
+                        <circle
+                          cx={LEFT_PAD_X}
+                          cy={anchorY}
+                          r={2.5}
+                          fill={tone.line}
+                          stroke="#FFFFFF"
+                          strokeWidth={0.9}
+                        />
+                      </g>
+                    );
+                  })}
+                  {rightItems.map(({ pin, anchorY, badgeY }) => {
+                    const tone = pinTone(pin.category);
+                    const badgeEdgeX = CARD_W - BADGE_PAD - BADGE_W;
+                    const midX = badgeEdgeX - 6;
+                    return (
+                      <g key={`rl-${pin.id}`}>
+                        <path
+                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${RIGHT_PAD_X} ${anchorY}`}
+                          fill="none"
+                          stroke="#FFFFFF"
+                          strokeWidth={2.8}
+                          strokeLinejoin="round"
+                        />
+                        <path
+                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${RIGHT_PAD_X} ${anchorY}`}
+                          fill="none"
+                          stroke={tone.line}
+                          strokeWidth={1.15}
+                          strokeLinejoin="round"
+                        />
+                        <circle
+                          cx={RIGHT_PAD_X}
+                          cy={anchorY}
+                          r={2.5}
+                          fill={tone.line}
+                          stroke="#FFFFFF"
+                          strokeWidth={0.9}
+                        />
+                      </g>
+                    );
+                  })}
+                  {bottomItems.length > 0 && (
+                    <g>
+                      <line
+                        x1={CARD_W / 2}
+                        y1={BOARD_TOP + BOARD_H - 22}
+                        x2={CARD_W / 2}
+                        y2={CARD_H - 23}
+                        stroke="#FFFFFF"
+                        strokeWidth={2.8}
+                      />
+                      <line
+                        x1={CARD_W / 2}
+                        y1={BOARD_TOP + BOARD_H - 22}
+                        x2={CARD_W / 2}
+                        y2={CARD_H - 23}
+                        stroke="#008272"
+                        strokeWidth={1.15}
+                      />
+                      <circle
+                        cx={CARD_W / 2}
+                        cy={BOARD_TOP + BOARD_H - 22}
+                        r={2.5}
+                        fill="#008272"
+                        stroke="#FFFFFF"
+                        strokeWidth={0.9}
+                      />
+                    </g>
+                  )}
+                </svg>
+
+                {/* Left/Right compact pin number ruler (active pin pops as crisp mini chip) */}
+                {LEFT_LABELS.map((lbl, idx) => {
+                  const y = padY(idx);
+                  const matched = leftItems.find(
+                    (it) => it.pin.pinNumber.split('/')[0].trim() === lbl
+                  );
+                  const tone = matched ? pinTone(matched.pin.category) : null;
                   return (
-                    <button
-                      key={pin.id}
-                      type="button"
-                      onClick={() => setSelectedPinId(pin.id)}
-                      className={`text-left px-1.5 py-0.5 rounded-[4px] border text-[9px] leading-tight shadow-2xs cursor-pointer transition-transform ${badgeTone} ${
-                        isSel ? 'ring-2 ring-[#008272] scale-105' : ''
+                    <span
+                      key={`l-lbl-${idx}`}
+                      style={{
+                        top: `${y}px`,
+                        left: `${BOARD_LEFT - 2}px`,
+                        transform: 'translate(-100%, -50%)',
+                        ...(tone
+                          ? { backgroundColor: tone.bg, color: tone.text, borderColor: tone.border }
+                          : {}),
+                      }}
+                      className={`absolute z-20 font-mono-code text-[6px] leading-none pointer-events-none ${
+                        matched
+                          ? 'px-[2px] py-[0.5px] rounded-[2px] border font-bold'
+                          : 'text-[#8A8886]'
                       }`}
                     >
-                      <div className="font-semibold truncate">
-                        {pin.pinLabel} • {pin.name}
-                      </div>
-                      <div className="font-mono-code text-[8px] opacity-85 truncate">
-                        {pin.stateName}
-                      </div>
-                    </button>
+                      {lbl}
+                    </span>
                   );
                 })}
-            </div>
-
-            {/* Right Side Interactive Callout Badges (pins 13..23, 33..41) */}
-            <div className="absolute right-1.5 top-2.5 bottom-8 flex flex-col justify-around pointer-events-auto max-w-[104px]">
-              {project.pins
-                .filter((p) => {
-                  const spec = findPinSpec(p.pinNumber);
-                  return spec?.boardSide === 'right';
-                })
-                .sort(
-                  (a, b) =>
-                    (findPinSpec(a.pinNumber)?.anchorY ?? 0) -
-                    (findPinSpec(b.pinNumber)?.anchorY ?? 0)
-                )
-                .map((pin) => {
-                  const isSel = selectedPinId === pin.id;
-                  const badgeTone =
-                    pin.category === 'analog'
-                      ? 'border-[#C87D0A] bg-[#FFF4E5] text-[#9A5B00]'
-                      : pin.category === 'i2c'
-                      ? 'border-[#6264A7] bg-[#F3F2F8] text-[#464775]'
-                      : 'border-[#008272] bg-[#E6F4F1] text-[#008272]';
+                {RIGHT_LABELS.map((lbl, idx) => {
+                  const y = padY(idx);
+                  const matched = rightItems.find(
+                    (it) => it.pin.pinNumber.split('/')[0].trim() === lbl
+                  );
+                  const tone = matched ? pinTone(matched.pin.category) : null;
                   return (
-                    <button
-                      key={pin.id}
-                      type="button"
-                      onClick={() => setSelectedPinId(pin.id)}
-                      className={`text-right px-1.5 py-0.5 rounded-[4px] border text-[9px] leading-tight shadow-2xs cursor-pointer transition-transform ${badgeTone} ${
-                        isSel ? 'ring-2 ring-[#008272] scale-105' : ''
+                    <span
+                      key={`r-lbl-${idx}`}
+                      style={{
+                        top: `${y}px`,
+                        left: `${BOARD_RIGHT + 2}px`,
+                        transform: 'translateY(-50%)',
+                        ...(tone
+                          ? { backgroundColor: tone.bg, color: tone.text, borderColor: tone.border }
+                          : {}),
+                      }}
+                      className={`absolute z-20 font-mono-code text-[6px] leading-none pointer-events-none ${
+                        matched
+                          ? 'px-[2px] py-[0.5px] rounded-[2px] border font-bold'
+                          : 'text-[#8A8886]'
                       }`}
                     >
-                      <div className="font-semibold truncate">
-                        {pin.pinLabel} • {pin.name}
-                      </div>
-                      <div className="font-mono-code text-[8px] opacity-85 truncate">
-                        {pin.stateName}
-                      </div>
-                    </button>
+                      {lbl}
+                    </span>
                   );
                 })}
-            </div>
 
-            {/* Bottom Callout Badges (onboard micro-SD / SDIO) */}
-            <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-center gap-1.5 pointer-events-auto">
-              {project.pins
-                .filter((p) => {
-                  const spec = findPinSpec(p.pinNumber);
-                  return !spec || spec.boardSide === 'bottom';
-                })
-                .map((pin) => {
+                {/* Left side callout badges */}
+                {leftItems.map(({ pin, badgeY }) => {
                   const isSel = selectedPinId === pin.id;
+                  const tone = pinTone(pin.category);
                   return (
                     <button
                       key={pin.id}
                       type="button"
                       onClick={() => setSelectedPinId(pin.id)}
-                      className={`text-center px-2 py-0.5 rounded-[4px] border border-[#008272] bg-[#E6F4F1]/95 text-[#008272] text-[9px] leading-tight shadow-2xs cursor-pointer ${
+                      style={{
+                        top: `${badgeY}px`,
+                        left: `${BADGE_PAD}px`,
+                        width: `${BADGE_W}px`,
+                        transform: 'translateY(-50%)',
+                        borderColor: tone.border,
+                        backgroundColor: tone.bg,
+                        color: tone.text,
+                      }}
+                      className={`absolute z-20 text-left px-1.5 py-[3px] rounded-[4px] border text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
                         isSel ? 'ring-2 ring-[#008272]' : ''
                       }`}
                     >
-                      <span className="font-semibold">
-                        {pin.pinLabel} • {pin.name}
-                      </span>{' '}
-                      <span className="font-mono-code text-[8px] opacity-85">
-                        ({pin.stateName})
-                      </span>
+                      <div className="font-semibold truncate">{pin.name}</div>
+                      <div className="font-mono-code text-[7px] opacity-90 truncate">
+                        {pin.pinLabel} • {pin.stateName.replace(/^STATE_/, '')}
+                      </div>
                     </button>
                   );
                 })}
-            </div>
-          </div>
+
+                {/* Right side callout badges */}
+                {rightItems.map(({ pin, badgeY }) => {
+                  const isSel = selectedPinId === pin.id;
+                  const tone = pinTone(pin.category);
+                  return (
+                    <button
+                      key={pin.id}
+                      type="button"
+                      onClick={() => setSelectedPinId(pin.id)}
+                      style={{
+                        top: `${badgeY}px`,
+                        right: `${BADGE_PAD}px`,
+                        width: `${BADGE_W}px`,
+                        transform: 'translateY(-50%)',
+                        borderColor: tone.border,
+                        backgroundColor: tone.bg,
+                        color: tone.text,
+                      }}
+                      className={`absolute z-20 text-right px-1.5 py-[3px] rounded-[4px] border text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
+                        isSel ? 'ring-2 ring-[#008272]' : ''
+                      }`}
+                    >
+                      <div className="font-semibold truncate">{pin.name}</div>
+                      <div className="font-mono-code text-[7px] opacity-90 truncate">
+                        {pin.pinLabel} • {pin.stateName.replace(/^STATE_/, '')}
+                      </div>
+                    </button>
+                  );
+                })}
+
+                {/* Bottom SDIO badge */}
+                {bottomItems.length > 0 && (
+                  <div className="absolute bottom-1.5 left-0 right-0 z-20 flex items-center justify-center gap-1">
+                    {bottomItems.map((pin) => {
+                      const isSel = selectedPinId === pin.id;
+                      return (
+                        <button
+                          key={pin.id}
+                          type="button"
+                          onClick={() => setSelectedPinId(pin.id)}
+                          className={`px-2 py-0.5 rounded-[4px] border border-[#008272] bg-[#E6F4F1] text-[#008272] text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
+                            isSel ? 'ring-2 ring-[#008272]' : ''
+                          }`}
+                        >
+                          <span className="font-semibold">{pin.pinLabel} • {pin.name}</span>{' '}
+                          <span className="font-mono-code text-[7.5px] opacity-85">
+                            ({pin.stateName})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Allocated Pin Mapping Table */}
           <div>
@@ -663,16 +899,15 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               </button>
             </div>
 
-            <div className="rounded-[4px] border border-[#E1DFDD] bg-white overflow-x-auto">
-              <table className="w-full text-[10.5px] border-collapse">
+            <div className="rounded-[4px] border border-[#E1DFDD] bg-white overflow-hidden">
+              <table className="w-full text-[9px] border-collapse table-fixed">
                 <thead>
                   <tr className="bg-[#F5F5F5] border-b border-[#E1DFDD] text-[#616161] text-left">
-                    <th className="py-1 px-1.5 font-semibold">Pin</th>
-                    <th className="py-1 px-1.5 font-semibold">Name</th>
-                    <th className="py-1 px-1.5 font-semibold">Function</th>
-                    <th className="py-1 px-1.5 font-semibold">State</th>
-                    <th className="py-1 px-1.5 font-semibold">Mode</th>
-                    <th className="py-1 px-1"></th>
+                    <th className="py-1 px-1 font-semibold w-[36px]">Pin</th>
+                    <th className="py-1 px-1 font-semibold w-[49px]">Name</th>
+                    <th className="py-1 px-1 font-semibold">State</th>
+                    <th className="py-1 px-1 font-semibold w-[74px]">Mode</th>
+                    <th className="py-1 px-0.5 w-[16px]"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -680,26 +915,24 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     <tr
                       key={p.id}
                       onClick={() => setSelectedPinId(p.id)}
+                      title={`${p.pinLabel} • ${p.name} — ${p.func} (${p.mode})`}
                       className={`border-b border-[#F0F0F0] last:border-b-0 cursor-pointer ${
                         selectedPinId === p.id ? 'bg-[#E6F4F1]' : 'hover:bg-[#FAFAFA]'
                       }`}
                     >
-                      <td className="py-1 px-1.5 font-mono-code font-medium text-[#242424] whitespace-nowrap">
+                      <td className="py-1 px-1 font-mono-code font-medium text-[#242424] truncate">
                         {p.pinLabel}
                       </td>
-                      <td className="py-1 px-1.5 font-mono-code text-[#242424] whitespace-nowrap">
+                      <td className="py-1 px-1 font-mono-code text-[#242424] truncate">
                         {p.name}
                       </td>
-                      <td className="py-1 px-1.5 text-[#424242] truncate max-w-[80px]">
-                        {p.func}
-                      </td>
-                      <td className="py-1 px-1.5 font-mono-code text-[#008272] truncate max-w-[78px]">
+                      <td className="py-1 px-1 font-mono-code text-[#008272] truncate">
                         {p.stateName}
                       </td>
-                      <td className="py-1 px-1.5 text-[#424242] whitespace-nowrap">
+                      <td className="py-1 px-1 text-[#424242] truncate">
                         {p.mode}
                       </td>
-                      <td className="py-1 px-1 text-right">
+                      <td className="py-1 px-0.5 text-right">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -709,7 +942,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                           title="Remove pin allocation"
                           className="text-[#8A8886] hover:text-[#D13438] cursor-pointer"
                         >
-                          <Delete16Regular className="w-3.5 h-3.5" />
+                          <Delete16Regular className="w-3 h-3" />
                         </button>
                       </td>
                     </tr>

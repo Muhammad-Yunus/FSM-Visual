@@ -31,6 +31,7 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
+  color-scheme: light;
   background-color: #FFFFFF;
   color: #242424;
   font-family: var(--fsm-font-ui);
@@ -62,7 +63,13 @@ body,
   background: #B3B3B3;
 }
 
-/* React Flow overrides for Fluent 2 crispness */
+/* React Flow overrides for Fluent 2 crispness (always light canvas) */
+.react-flow {
+  color-scheme: light !important;
+  --xy-background-color: #FFFFFF;
+  --xy-background-color-default: #FFFFFF;
+  background-color: #FFFFFF !important;
+}
 .react-flow__attribution {
   display: none !important;
 }

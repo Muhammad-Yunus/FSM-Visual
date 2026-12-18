@@ -465,19 +465,26 @@ export default function App() {
   const handleAutoLayout = useCallback(() => {
     setProject((prev) => {
       const entry = prev.nodes.find((n) => n.type === 'entry');
-      const others = prev.nodes.filter((n) => n.type !== 'entry');
+      const others = [...prev.nodes.filter((n) => n.type !== 'entry')].sort((a, b) =>
+        a.hexId.localeCompare(b.hexId)
+      );
       const laidOut: FsmStateNode[] = [];
       if (entry) {
-        laidOut.push({ ...entry, position: { x: 176, y: 24 } });
+        laidOut.push({ ...entry, position: { x: 248, y: 12 } });
       }
       others.forEach((node, idx) => {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
+        if (idx === 0) {
+          laidOut.push({ ...node, position: { x: 176, y: 74 } });
+          return;
+        }
+        const pairIdx = idx - 1;
+        const col = pairIdx % 2;
+        const row = Math.floor(pairIdx / 2);
         laidOut.push({
           ...node,
           position: {
-            x: idx === 0 ? 110 : col === 0 ? 24 : 216,
-            y: idx === 0 ? 92 : 220 + row * 124,
+            x: col === 0 ? 16 : 320,
+            y: 204 + row * 160,
           },
         });
       });
