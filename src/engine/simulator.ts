@@ -261,13 +261,23 @@ export function stepFsmSimulation(
     if (!evaluateGuardExpression(tr.guard, next)) continue;
 
     if (tr.target === currentNode.id) {
-      next.vars.poll_interval = 0;
+      if (/\bpoll_interval\b/.test(tr.guard)) {
+        next.vars.poll_interval = 0;
+      }
+      if (/\bstateTimer\b/.test(tr.guard)) {
+        next.stateTimerUs = 0;
+        next.stateEnteredAtMs = performance.now();
+      }
       return next;
     }
 
     const targetNode = project.nodes.find((n) => n.id === tr.target);
     if (targetNode) {
-      if (currentNode.type !== 'fault') {
+      if (
+        currentNode.type === 'normal' ||
+        currentNode.type === 'composite' ||
+        currentNode.type === 'isr'
+      ) {
         next.lastHistoryStateId = currentNode.id;
       }
       executeActionBlock(currentNode.onExit, next);
@@ -283,10 +293,11 @@ export function stepFsmSimulation(
     }
   }
 
-  // Watchdog / Timeout fallback check
+  // Watchdog / Timeout fallback check (respects watchdogBound !== 'WDT_OFF')
   if (
     currentNode.timeoutFallbackEnabled &&
     currentNode.timeoutFallbackMs > 0 &&
+    currentNode.watchdogBound !== 'WDT_OFF' &&
     next.stateTimerUs >= currentNode.timeoutFallbackMs * 1000
   ) {
     const faultNode = project.nodes.find(

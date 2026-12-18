@@ -1,9 +1,11 @@
+import { findPinSpec } from '../data/teensy41Pins.ts';
 import type {
   CodeLineMeta,
   FsmProject,
   FsmStateNode,
   GeneratedCodeBundle,
   MemoryMetrics,
+  PinAssignment,
 } from '../types/fsm.ts';
 
 function sanitizeIdent(name: string): string {
@@ -51,12 +53,29 @@ const KNOWN_BUILTINS = new Set([
   'OUTPUT',
   'INPUT',
   'INPUT_PULLUP',
+  'INPUT_PULLDOWN',
+  'RISING',
+  'FALLING',
+  'CHANGE',
+  'MSBFIRST',
+  'LSBFIRST',
+  'SPI_MODE0',
+  'FILE_WRITE',
+  'FILE_READ',
   'Wire',
   'Wire1',
   'Wire2',
   'SPI',
+  'SPI1',
   'Serial',
   'Serial1',
+  'Serial2',
+  'Serial3',
+  'Serial4',
+  'Serial5',
+  'Serial6',
+  'Serial7',
+  'Serial8',
   'SD',
   'BUILTIN_SDCARD',
   'Can0',
@@ -67,23 +86,248 @@ const KNOWN_BUILTINS = new Set([
   'currentState',
   'lastHistoryState',
   'dma_sample_ring',
+  'WDOG1_WSR',
+  'WDOG1_WCR',
+  'SCB_AIRCR',
+  'IRQ_GPIO6789',
+  'SPISettings',
+  'File',
+  'f',
+  'cfg',
 ]);
 
-function discoverExtraVariables(project: FsmProject): string[] {
+const CPP_KEYWORDS = new Set([
+  'if',
+  'else',
+  'switch',
+  'case',
+  'default',
+  'break',
+  'continue',
+  'for',
+  'while',
+  'do',
+  'return',
+  'sizeof',
+  'nullptr',
+  'NULL',
+  'and',
+  'or',
+  'not',
+  'xor',
+  'bitand',
+  'bitor',
+  'compl',
+  'true',
+  'false',
+  'void',
+  'bool',
+  'char',
+  'short',
+  'int',
+  'long',
+  'float',
+  'double',
+  'unsigned',
+  'signed',
+  'const',
+  'volatile',
+  'static',
+  'inline',
+  'extern',
+  'constexpr',
+  'auto',
+  'struct',
+  'class',
+  'enum',
+  'namespace',
+  'static_cast',
+  'const_cast',
+  'reinterpret_cast',
+  'dynamic_cast',
+  'uint8_t',
+  'uint16_t',
+  'uint32_t',
+  'uint64_t',
+  'int8_t',
+  'int16_t',
+  'int32_t',
+  'int64_t',
+  'size_t',
+]);
+
+function isExcludedIdent(id: string, stateNames: Set<string>, pinDefines: Set<string>): boolean {
+  if (!id || id.length < 2) return true;
+  if (/^\d/.test(id)) return true;
+  if (/^(UL|LU|LL|ULL|U|L|F|f)$/.test(id)) return true;
+  if (KNOWN_BUILTINS.has(id) || CPP_KEYWORDS.has(id)) return true;
+  if (stateNames.has(id) || pinDefines.has(id)) return true;
+  if (id.startsWith('PIN_') || id.startsWith('STATE_') || id.startsWith('FSM_') || id.startsWith('WDOG')) {
+    return true;
+  }
+  return false;
+}
+
+function discoverExtraVariables(
+  project: FsmProject,
+  states: FsmStateNode[],
+  pinDefines: Set<string>
+): string[] {
   const extras = new Set<string>();
+  const stateNames = new Set(states.map((s) => sanitizeIdent(s.name)));
+
+  // 1. Scan transition guard expressions (skip string literals, member access, and function calls)
   for (const tr of project.transitions) {
-    const idents = tr.guard.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g) ?? [];
-    for (const id of idents) {
-      if (
-        !KNOWN_BUILTINS.has(id) &&
-        !id.startsWith('PIN_') &&
-        !id.startsWith('STATE_')
-      ) {
+    const cleaned = tr.guard
+      .replace(/\/\/[^\n]*/g, ' ')
+      .replace(/"(?:\\.|[^"\\])*"/g, ' ')
+      .replace(/'(?:\\.|[^'\\])*'/g, ' ');
+    const regex = /(?<![.\w>])([A-Za-z_][A-Za-z0-9_]*)\b(?!\s*\()/g;
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(cleaned)) !== null) {
+      const id = m[1];
+      if (!isExcludedIdent(id, stateNames, pinDefines)) {
         extras.add(id);
       }
     }
   }
+
+  // 2. Scan action blocks (onEntry / onDuring / onExit) for standalone assigned custom variables
+  //    Skip lines declaring types explicitly (e.g. "File f = ...", "uint16_t x = ...")
+  for (const s of states) {
+    const actionText = `${s.onEntry}\n${s.onDuring}\n${s.onExit}`;
+    for (const rawLine of actionText.split('\n')) {
+      const line = rawLine.replace(/\/\/.*$/, '').trim();
+      if (!line) continue;
+      const assignMatch = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+|-|\*|\/)?=\s*/);
+      if (assignMatch) {
+        const id = assignMatch[1];
+        if (!isExcludedIdent(id, stateNames, pinDefines)) {
+          extras.add(id);
+        }
+      }
+      const incMatch = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*(?:\+\+|--)\s*;$/);
+      if (incMatch) {
+        const id = incMatch[1];
+        if (!isExcludedIdent(id, stateNames, pinDefines)) {
+          extras.add(id);
+        }
+      }
+    }
+  }
+
   return Array.from(extras);
+}
+
+function getNumericPin(pin: PinAssignment): number | null {
+  const raw = pin.pinNumber.split('/')[0].trim();
+  return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+function resolveCanBus(pins: PinAssignment[]): 'CAN1' | 'CAN2' | 'CAN3' {
+  const canNums = pins
+    .filter((p) => p.category === 'can' || p.mode.toLowerCase().includes('can'))
+    .map(getNumericPin)
+    .filter((n): n is number => n !== null);
+  if (canNums.some((n) => n === 30 || n === 31)) return 'CAN3';
+  if (canNums.some((n) => n === 0 || n === 1)) return 'CAN2';
+  return 'CAN1';
+}
+
+function resolveQdecPins(pins: PinAssignment[]): [number, number] {
+  const qdecPins = pins
+    .filter((p) => p.category === 'qdec' || p.mode.toLowerCase().includes('quad'))
+    .sort((a, b) => {
+      const aIsA = /\bA\b|CH1 A|PHASE A/i.test(`${a.mode} ${a.func} ${a.name}`);
+      const bIsA = /\bA\b|CH1 A|PHASE A/i.test(`${b.mode} ${b.func} ${b.name}`);
+      if (aIsA && !bIsA) return -1;
+      if (!aIsA && bIsA) return 1;
+      return 0;
+    })
+    .map(getNumericPin)
+    .filter((n): n is number => n !== null);
+  return [qdecPins[0] ?? 2, qdecPins[1] ?? 3];
+}
+
+function resolveUartBus(pins: PinAssignment[]): string | null {
+  for (const p of pins) {
+    if (p.category === 'uart' || /\b(uart|serial)\b/i.test(p.mode)) {
+      const spec = findPinSpec(p.pinNumber);
+      if (spec?.uartBus?.bus) return spec.uartBus.bus;
+    }
+  }
+  return null;
+}
+
+function resolveI2cBus(pins: PinAssignment[]): 'Wire' | 'Wire1' | 'Wire2' {
+  for (const p of pins) {
+    if (p.category === 'i2c' || /\b(i2c|sda|scl)\b/i.test(p.mode)) {
+      const spec = findPinSpec(p.pinNumber);
+      if (spec?.i2cBus?.bus) return spec.i2cBus.bus;
+    }
+  }
+  return 'Wire';
+}
+
+function resolveIsrAttachPin(project: FsmProject, isrNode: FsmStateNode): PinAssignment | undefined {
+  const direct = project.pins.find(
+    (p) => p.stateId === isrNode.id && getNumericPin(p) !== null
+  );
+  if (direct) return direct;
+  return project.pins.find(
+    (p) =>
+      getNumericPin(p) !== null &&
+      /\b(int|interrupt|edge|btn|input|in)\b/i.test(`${p.mode} ${p.func} ${p.name}`) &&
+      p.category === 'digital'
+  );
+}
+
+function resolveIsrEdgeMode(pin: PinAssignment): 'RISING' | 'FALLING' | 'CHANGE' {
+  const text = `${pin.mode} ${pin.func} ${pin.name}`.toLowerCase();
+  if (text.includes('falling') || text.includes('pullup')) return 'FALLING';
+  if (text.includes('change') || text.includes('both')) return 'CHANGE';
+  return 'RISING';
+}
+
+function resolvePinMode(pin: PinAssignment): 'OUTPUT' | 'INPUT' | 'INPUT_PULLUP' | 'INPUT_PULLDOWN' | null {
+  const modeLower = pin.mode.toLowerCase();
+  const cat = pin.category;
+
+  // Bus peripherals whose hardware library owns the pin mux (except SPI CS)
+  if (cat === 'i2c' || cat === 'uart' || cat === 'can' || cat === 'qdec' || cat === 'sdio') {
+    return null;
+  }
+  if (cat === 'spi') {
+    return /\bcs\b|chip\s*select/i.test(`${pin.mode} ${pin.name} ${pin.func}`)
+      ? 'OUTPUT'
+      : null;
+  }
+  if (cat === 'pwm') {
+    return 'OUTPUT';
+  }
+  if (cat === 'analog') {
+    return 'INPUT';
+  }
+
+  // Digital or generic pin classification without loose substring matching on 'in'
+  if (/\bpullup\b/i.test(modeLower)) return 'INPUT_PULLUP';
+  if (/\bpulldown\b/i.test(modeLower)) return 'INPUT_PULLDOWN';
+  if (/\b(digital\s*out|output|out)\b/i.test(modeLower)) return 'OUTPUT';
+  if (/\b(digital\s*in|input|interrupt|edge|adc|analog)\b/i.test(modeLower)) return 'INPUT';
+  return null;
+}
+
+function toNvicPriority(interruptPriority: number): number {
+  const clamped = Math.max(0, Math.min(15, Math.round(interruptPriority)));
+  return clamped * 16; // Teensy 4.1 / ARM Cortex-M7 uses top 4 bits (0=highest, 240=lowest)
+}
+
+function isHistoryEligibleState(node: FsmStateNode): boolean {
+  return (
+    node.type === 'normal' ||
+    node.type === 'composite' ||
+    node.type === 'isr'
+  );
 }
 
 export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
@@ -99,21 +343,25 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     .map((s) => `${s.onEntry}\n${s.onDuring}\n${s.onExit}`)
     .join('\n');
 
+  const pinDefines = new Set(
+    project.pins.map((p) => `PIN_${sanitizeIdent(p.name.toUpperCase())}`)
+  );
+
   const hasI2c =
-    project.pins.some((p) => p.mode.toLowerCase().includes('i2c')) ||
-    allCode.includes('Wire.');
+    project.pins.some((p) => p.category === 'i2c' || /\bi2c\b/i.test(p.mode)) ||
+    /\bWire[12]?\./.test(allCode);
   const hasSpi =
-    project.pins.some((p) => p.mode.toLowerCase().includes('spi')) ||
-    allCode.includes('SPI.');
+    project.pins.some((p) => p.category === 'spi' || /\bspi\b/i.test(p.mode)) ||
+    /\bSPI1?\./.test(allCode);
   const hasSdio =
-    project.pins.some((p) => p.mode.toLowerCase().includes('sdio')) ||
+    project.pins.some((p) => p.category === 'sdio' || /\bsdio\b/i.test(p.mode)) ||
     allCode.includes('SD.');
   const hasCan =
-    project.pins.some((p) => p.category === 'can') ||
+    project.pins.some((p) => p.category === 'can' || /\bcan\b/i.test(p.mode)) ||
     states.some((s) => s.peripheralTag === 'FLEXCAN') ||
     allCode.includes('Can0.');
   const hasQdec =
-    project.pins.some((p) => p.category === 'qdec') ||
+    project.pins.some((p) => p.category === 'qdec' || /\bquad/i.test(p.mode)) ||
     states.some((s) => s.peripheralTag === 'QUAD_ENC') ||
     allCode.includes('enc1.');
   const hasLittleFs =
@@ -125,8 +373,17 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
   const hasDma =
     states.some((s) => s.dmaEnabled) || allCode.includes('dma_sample_ring');
   const hasHistory = states.some((s) => s.type === 'history');
+  const hasHardwareWdt = states.some(
+    (s) =>
+      s.watchdogBound !== 'WDT_OFF' &&
+      (s.timeoutFallbackEnabled || s.peripheralTag === 'WDOG1')
+  );
   const isrStates = states.filter((s) => s.type === 'isr');
-  const extraVars = discoverExtraVariables(project);
+  const canBus = resolveCanBus(project.pins);
+  const [qdecA, qdecB] = resolveQdecPins(project.pins);
+  const mappedUartBus = resolveUartBus(project.pins);
+  const mappedI2cBus = resolveI2cBus(project.pins);
+  const extraVars = discoverExtraVariables(project, states, pinDefines);
 
   const lines: Array<{ text: string; locked: boolean; stateId?: string }> = [];
   const stateLineRanges: Record<string, { start: number; end: number }> = {};
@@ -153,6 +410,18 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     push(`    ${sanitizeIdent(s.name)} = ${s.hexId}${comma}`, true, s.id);
   }
   push(`};`, true);
+  push(``, false);
+
+  // Per-state NVIC priority constants (reflecting Inspector Interrupt Priority slider 0..15)
+  push(`// Hardware NVIC Priorities (mapped 0..15 -> ARM Cortex-M7 0..240)`, true);
+  for (const s of states) {
+    const ident = sanitizeIdent(s.name);
+    push(
+      `constexpr uint8_t PRIORITY_${ident} = ${toNvicPriority(s.interruptPriority)}; // level ${s.interruptPriority}`,
+      true,
+      s.id
+    );
+  }
   push(``, false);
 
   const initialIdent = sanitizeIdent(initialState?.name ?? 'STATE_INIT');
@@ -195,11 +464,11 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     );
   }
   if (hasCan) {
-    push(`FlexCAN_T4<CAN1, RX_SIZE_256, TX_SIZE_16> Can0;`, true);
+    push(`FlexCAN_T4<${canBus}, RX_SIZE_256, TX_SIZE_16> Can0;`, true);
     push(`CAN_message_t canRxMsg;`, true);
   }
   if (hasQdec) {
-    push(`QuadEncoder enc1(1, 2, 3);`, true);
+    push(`QuadEncoder enc1(1, ${qdecA}, ${qdecB});`, true);
   }
   if (hasLittleFs) {
     push(`LittleFS_Program myfs;`, true);
@@ -207,7 +476,22 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
   if (hasIntervalTimer) {
     push(`IntervalTimer pitTimer;`, true);
   }
+  if (hasI2c || mappedUartBus) {
+    push(`// Active bus mapping derived from Board Pin Mapping:`, false);
+    if (hasI2c) push(`//   I2C bus: ${mappedI2cBus}`, false);
+    if (mappedUartBus) push(`//   UART bus: ${mappedUartBus}`, false);
+  }
   push(``, false);
+
+  if (hasHardwareWdt) {
+    push(`inline void kickHardwareWdt() {`, true);
+    push(`    if (WDOG1_WCR & 0x0004U) { // Service WDOG1 only when enabled`, true);
+    push(`        WDOG1_WSR = 0x5555;`, true);
+    push(`        WDOG1_WSR = 0xAAAA;`, true);
+    push(`    }`, true);
+    push(`}`, true);
+    push(``, false);
+  }
 
   push(`void transitionTo(FSM_State nextState);`, true);
   for (const s of states) {
@@ -234,27 +518,78 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
 
   for (const s of states) {
     const ident = sanitizeIdent(s.name);
+    const isGpioIsr = s.type === 'isr' && s.peripheralTag !== 'INTERVAL_TIMER';
+    const isrPin = isGpioIsr ? resolveIsrAttachPin(project, s) : undefined;
+    const isrPinDefine = isrPin
+      ? `PIN_${sanitizeIdent(isrPin.name.toUpperCase())}`
+      : undefined;
+
     push(`void onEnter_${ident}() {`, true, s.id);
     if (s.type === 'history' && hasHistory) {
       push(`    // History restore handled on transition dispatch`, false, s.id);
     }
     if (s.peripheralTag === 'INTERVAL_TIMER') {
+      push(`    pitTimer.priority(PRIORITY_${ident});`, true, s.id);
       push(`    pitTimer.begin(isr_${ident}, 1000);`, false, s.id);
+    } else if (isGpioIsr && isrPin && isrPinDefine) {
+      const edgeMode = resolveIsrEdgeMode(isrPin);
+      push(`    NVIC_SET_PRIORITY(IRQ_GPIO6789, PRIORITY_${ident});`, true, s.id);
+      push(
+        `    attachInterrupt(digitalPinToInterrupt(${isrPinDefine}), isr_${ident}, ${edgeMode});`,
+        true,
+        s.id
+      );
+    } else if (isGpioIsr) {
+      push(`    NVIC_SET_PRIORITY(IRQ_GPIO6789, PRIORITY_${ident});`, true, s.id);
+      push(
+        `    // Bind a numeric digital pin to ${ident} in Board Pin Mapping to emit attachInterrupt()`,
+        false,
+        s.id
+      );
     }
-    for (const l of indentLines(s.onEntry, 4, 'no entry actions')) {
+    const adaptedEntry = mappedUartBus
+      ? s.onEntry.replace(/\bSerial1\b/g, mappedUartBus)
+      : s.onEntry;
+    const finalEntry =
+      hasI2c && mappedI2cBus !== 'Wire'
+        ? adaptedEntry.replace(/\bWire\b/g, mappedI2cBus)
+        : adaptedEntry;
+    for (const l of indentLines(finalEntry, 4, 'no entry actions')) {
       push(l, false, s.id);
     }
     push(`}`, true, s.id);
+
     push(`void onDuring_${ident}() {`, true, s.id);
-    for (const l of indentLines(s.onDuring, 4, 'no during actions')) {
+    const adaptedDuring = mappedUartBus
+      ? s.onDuring.replace(/\bSerial1\b/g, mappedUartBus)
+      : s.onDuring;
+    const finalDuring =
+      hasI2c && mappedI2cBus !== 'Wire'
+        ? adaptedDuring.replace(/\bWire\b/g, mappedI2cBus)
+        : adaptedDuring;
+    for (const l of indentLines(finalDuring, 4, 'no during actions')) {
       push(l, false, s.id);
     }
     push(`}`, true, s.id);
+
     push(`void onExit_${ident}() {`, true, s.id);
     if (s.peripheralTag === 'INTERVAL_TIMER') {
       push(`    pitTimer.end();`, false, s.id);
+    } else if (isGpioIsr && isrPinDefine) {
+      push(
+        `    detachInterrupt(digitalPinToInterrupt(${isrPinDefine}));`,
+        true,
+        s.id
+      );
     }
-    for (const l of indentLines(s.onExit, 4, 'no exit actions')) {
+    const adaptedExit = mappedUartBus
+      ? s.onExit.replace(/\bSerial1\b/g, mappedUartBus)
+      : s.onExit;
+    const finalExit =
+      hasI2c && mappedI2cBus !== 'Wire'
+        ? adaptedExit.replace(/\bWire\b/g, mappedI2cBus)
+        : adaptedExit;
+    for (const l of indentLines(finalExit, 4, 'no exit actions')) {
       push(l, false, s.id);
     }
     push(`}`, true, s.id);
@@ -264,10 +599,17 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
   push(`void transitionTo(FSM_State nextState) {`, true);
   push(`    if (nextState == currentState) return;`, true);
   if (hasHistory) {
-    push(
-      `    if (currentState != FSM_State::${initialIdent}) { lastHistoryState = currentState; }`,
-      true
-    );
+    const eligible = states.filter(isHistoryEligibleState);
+    if (eligible.length > 0) {
+      push(`    switch (currentState) {`, true);
+      for (const st of eligible) {
+        push(`        case FSM_State::${sanitizeIdent(st.name)}:`, true, st.id);
+      }
+      push(`            lastHistoryState = currentState;`, true);
+      push(`            break;`, true);
+      push(`        default: break;`, true);
+      push(`    }`, true);
+    }
   }
   push(`    switch (currentState) {`, true);
   for (const s of states) {
@@ -297,6 +639,10 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     const ident = sanitizeIdent(s.name);
     const caseStart = lines.length + 1;
     push(`        case FSM_State::${ident}: {`, true, s.id);
+
+    if (hasHardwareWdt && s.watchdogBound !== 'WDT_OFF') {
+      push(`            kickHardwareWdt();`, true, s.id);
+    }
 
     if (s.type === 'history' && hasHistory) {
       push(`            transitionTo(lastHistoryState);`, true, s.id);
@@ -339,7 +685,18 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
       const guardExpr = tr.guard.trim() || 'true';
       if (tr.target === s.id) {
         push(`            if (${guardExpr}) {`, false, s.id);
-        push(`                poll_interval = 0;`, false, s.id);
+        let resetEmitted = false;
+        if (/\bpoll_interval\b/.test(guardExpr)) {
+          push(`                poll_interval = 0;`, false, s.id);
+          resetEmitted = true;
+        }
+        if (/\bstateTimer\b/.test(guardExpr)) {
+          push(`                stateTimer = 0;`, false, s.id);
+          resetEmitted = true;
+        }
+        if (!resetEmitted) {
+          push(`                // self-loop guard satisfied`, false, s.id);
+        }
         push(`            }`, false, s.id);
       } else {
         push(`            if (${guardExpr}) {`, false, s.id);
@@ -353,7 +710,11 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
       }
     }
 
-    if (s.timeoutFallbackEnabled && s.timeoutFallbackMs > 0) {
+    if (
+      s.timeoutFallbackEnabled &&
+      s.timeoutFallbackMs > 0 &&
+      s.watchdogBound !== 'WDT_OFF'
+    ) {
       const fallbackNode =
         states.find((n) => n.name === project.globalWatchdogTarget) ??
         states.find((n) => n.type === 'fault');
@@ -417,30 +778,38 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     const defName = `PIN_${sanitizeIdent(p.name.toUpperCase())}`;
     const rawNum = p.pinNumber.split('/')[0].trim();
     if (!/^\d+$/.test(rawNum)) continue;
-    const m = p.mode.toLowerCase();
-    if (m.includes('out') || m.includes('pwm')) {
-      pinLines.push(`    pinMode(${defName}, OUTPUT);`);
-    } else if (m.includes('input') && m.includes('pullup')) {
-      pinLines.push(`    pinMode(${defName}, INPUT_PULLUP);`);
-    } else if (m.includes('adc') || m.includes('analog') || m.includes('in')) {
-      pinLines.push(`    pinMode(${defName}, INPUT);`);
+    const modeConst = resolvePinMode(p);
+    if (modeConst) {
+      pinLines.push(`    pinMode(${defName}, ${modeConst});`);
+    } else {
+      pinLines.push(`    // ${defName} (${p.mode}): mux managed by peripheral driver`);
     }
   }
   pinLines.push(`}`);
   pinLines.push(``);
+
+  const serialBoolFlags = [
+    'sys_ready',
+    'dma_complete',
+    'buffer_ready',
+    'process_complete',
+    'gpio_edge_flag',
+    'can_rx_ready',
+    'packet_ready',
+    'pit_tick_flag',
+  ];
 
   const inoLines: string[] = [
     `// ${project.name} — Teensy 4.1 (i.MX RT1062 @ 600 MHz)`,
     `#include <Arduino.h>`,
     `#include "pin_config.h"`,
     ``,
-    `extern volatile bool sys_ready;`,
-    `extern volatile bool dma_complete;`,
-    `extern volatile bool process_complete;`,
-    `extern volatile bool can_rx_ready;`,
-    `extern volatile bool packet_ready;`,
-    `extern volatile bool pit_tick_flag;`,
+    ...serialBoolFlags.map((f) => `extern volatile bool ${f};`),
     `extern volatile uint8_t fault_flag;`,
+    `extern volatile uint32_t poll_interval;`,
+    `extern volatile uint16_t retry_count;`,
+    `extern volatile uint16_t adc_raw_value;`,
+    ...extraVars.map((v) => `extern volatile uint32_t ${v};`),
     `extern void initFSM();`,
     `extern void updateFSM();`,
     ``,
@@ -449,20 +818,17 @@ export function generateTeensyCode(project: FsmProject): GeneratedCodeBundle {
     `    char cmdBuf[64];`,
     `    size_t len = Serial.readBytesUntil('\\n', cmdBuf, sizeof(cmdBuf) - 1);`,
     `    cmdBuf[len] = '\\0';`,
-    `    if (strstr(cmdBuf, "dma_complete")) {`,
-    `        dma_complete = true;`,
-    `    } else if (strstr(cmdBuf, "process_complete")) {`,
-    `        process_complete = true;`,
-    `    } else if (strstr(cmdBuf, "can_rx_ready")) {`,
-    `        can_rx_ready = true;`,
-    `    } else if (strstr(cmdBuf, "packet_ready")) {`,
-    `        packet_ready = true;`,
-    `    } else if (strstr(cmdBuf, "pit_tick_flag")) {`,
-    `        pit_tick_flag = true;`,
-    `    } else if (strstr(cmdBuf, "sys_ready")) {`,
-    `        sys_ready = true;`,
+    ...serialBoolFlags.map((f, idx) =>
+      `${idx === 0 ? '    if' : '    } else if'} (strstr(cmdBuf, "${f}")) {\n        ${f} = true;`
+    ),
     `    } else if (strstr(cmdBuf, "fault_flag=1") || strstr(cmdBuf, "trigger_fault=1")) {`,
     `        fault_flag = 1;`,
+    `    } else if (strstr(cmdBuf, "fault_flag=0")) {`,
+    `        fault_flag = 0;`,
+    ...extraVars.map(
+      (v) =>
+        `    } else if (strstr(cmdBuf, "${v}=")) {\n        ${v} = (uint32_t)strtoul(strstr(cmdBuf, "${v}=") + ${v.length + 1}, nullptr, 10);\n    } else if (strstr(cmdBuf, "${v}")) {\n        ${v} = 1;`
+    ),
     `    } else if (strstr(cmdBuf, "reset")) {`,
     `        SCB_AIRCR = 0x05FA0004; // Teensy 4.1 ARM Cortex-M7 software reset`,
     `    }`,
