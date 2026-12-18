@@ -1,0 +1,78 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+:root {
+  --fsm-teal: #008272;
+  --fsm-teal-hover: #006B5E;
+  --fsm-teal-soft: #E6F4F1;
+  --fsm-amber: #C87D0A;
+  --fsm-amber-soft: #FFF4E5;
+  --fsm-danger: #D13438;
+  --fsm-danger-soft: #FDE7E9;
+  --fsm-bg-canvas: #FFFFFF;
+  --fsm-bg-sidebar: #FAFAFA;
+  --fsm-bg-bar: #F5F5F5;
+  --fsm-border: #E1DFDD;
+  --fsm-text: #242424;
+  --fsm-text-secondary: #616161;
+  --fsm-font-ui: "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+  --fsm-font-mono: "Cascadia Code", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: #FFFFFF;
+  color: #242424;
+  font-family: var(--fsm-font-ui);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono-code {
+  font-family: var(--fsm-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp compact scrollbars for desktop IDE */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D1D1D1;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #B3B3B3;
+}
+
+/* React Flow overrides for Fluent 2 crispness */
+.react-flow__attribution {
+  display: none !important;
+}
+.react-flow__edge-path {
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+.react-flow__handle {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #FFFFFF;
+  background: #008272;
+}
