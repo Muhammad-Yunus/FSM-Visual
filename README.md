@@ -31,17 +31,17 @@ Design deterministic hierarchical statecharts, validate hardware pin conflicts i
 ### Split View — Interactive Statechart, Live Teensyduino C++17 & Real `arduino-cli` Build Output
 Interactive React Flow diagram synchronized 1:1 with locked-structure C++17 (`statechart_generated.cpp`, `pin_config.h`, `sensory_pipeline.ino`), live Flash/RAM1/RAM2 telemetry parsed from `teensy-size`, and Inspector expression editing.
 
-![FSM Visual Split View and Real Arduino CLI Build Output](docs/fsm-studio-split-view.png)
+![FSM Visual Split View and Real Arduino CLI Build Output](docs/fsm-studio-split-view.jpg)
 
-### Hardware Pin Mapping & Live Deterministic FSM Runtime Simulation
-Teensy 4.1 physical pinout validation alongside real-time FSM runtime execution evaluating guard expressions, `elapsedMicros` timers, `onEntry`/`onDuring`/`onExit` hooks, and watchdog timeouts in the Serial Monitor.
+### Hardware Pin Mapping & Teensy 4.1 Real-Board View
+Official PJRC Teensy 4.1 photograph with compact single-line active pin markers (`I2C_SCL`, `I2C_SDA`, `ADC_IN`, `LED`, `SD_CARD`), aligned solder-pad leader lines, and full **Allocated Pin Mapping Table** alongside live `arduino-cli` compilation output.
 
-![FSM Visual Board Pin Mapping and Live Simulation](docs/fsm-studio-pin-mapping.png)
+![FSM Visual Board Pin Mapping and Teensy 4.1 Pinout](docs/fsm-studio-pin-mapping.jpg)
 
 ### State Transition Matrix
 Tabular transition priority, guard expression audit, and transition class inspection (`normal`, `timeout`, `self`, `fault`) across the active `.fsm` model.
 
-![FSM Visual State Transition Matrix](docs/fsm-studio-state-matrix.png)
+![FSM Visual State Transition Matrix](docs/fsm-studio-state-matrix.jpg)
 
 ---
 
@@ -61,9 +61,9 @@ Tabular transition priority, guard expression audit, and transition class inspec
 .
 ├── docs/                                # App icon & verified application screenshots
 │   ├── fsm-visual-icon.svg
-│   ├── fsm-studio-split-view.png
-│   ├── fsm-studio-pin-mapping.png
-│   └── fsm-studio-state-matrix.png
+│   ├── fsm-studio-split-view.jpg
+│   ├── fsm-studio-pin-mapping.jpg
+│   └── fsm-studio-state-matrix.jpg
 ├── FSM_Visual_Colab_Runtime.ipynb       # Complete Google Colab runtime installer notebook
 ├── src/
 │   ├── assets/images/                   # Official PJRC Teensy 4.1 top-down photograph
@@ -71,15 +71,16 @@ Tabular transition priority, guard expression audit, and transition class inspec
 │   │   ├── BottomDockPanel.tsx          # Teensyduino CLI Build Log, Serial Monitor, Problems tabs
 │   │   ├── CodeEditorPanel.tsx          # Multi-file C++17 viewer (.cpp, pin_config.h, .ino)
 │   │   ├── LeftSidebar.tsx              # Draggable FSM blocks, Teensy peripherals, live MCU metrics
-│   │   ├── MiniCodeCard.tsx             # Embedded C++ expression editor with DRC lint status
+│   │   ├── MiniCodeCard.tsx             # CodeMirror 6 C++17 expression editor with DRC lint status
 │   │   ├── RightSidebar.tsx             # State/Transition Inspector & Teensy 4.1 Board Pin Mapping
 │   │   ├── StateMatrixModal.tsx         # State Transition Matrix modal
-│   │   ├── StatechartCanvas.tsx         # React Flow canvas, custom nodes, Bezier transitions
+│   │   ├── StatechartCanvas.tsx         # React Flow canvas, orthogonal mid-wire arrows, Undo/Redo/Delete
 │   │   └── TopChrome.tsx                # Fluent 2 Teal title bar, IDE command bar, view switcher
 │   ├── data/
 │   │   ├── fsmBlocks.ts                 # FSM control nodes, software patterns, Teensy 4.1 blocks
 │   │   └── teensy41Pins.ts              # Teensy 4.1 pin capability table & default project graph
 │   ├── engine/
+│   │   ├── autoLayout.ts                # Interconnect-aware layered auto-layout with obstacle avoidance
 │   │   ├── codegen.ts                   # Deterministic C++17 Teensyduino emitter & memory estimator
 │   │   ├── drc.ts                       # Graph DRC rules (DRC-001..009) & pin validation (PIN-001..005)
 │   │   └── simulator.ts                 # Real-time deterministic FSM graph interpreter
