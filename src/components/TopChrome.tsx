@@ -388,7 +388,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             <MenuPopover>
               <MenuList>
                 <MenuItem onClick={() => onBuildAndFlash(true)}>
-                  Build & Flash to Teensy 4.1 ({activePort})
+                  Build &amp; Flash to Teensy 4.1 ({activePort || 'USB / WebSerial'})
                 </MenuItem>
                 <MenuItem onClick={() => onBuildAndFlash(false)}>
                   Compile Only (arduino-cli verify)

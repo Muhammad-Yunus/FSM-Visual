@@ -5,6 +5,7 @@ import {
   FluentProvider,
 } from '@fluentui/react-components';
 import { DEFAULT_SENSORY_PIPELINE_PROJECT } from './data/teensy41Pins.ts';
+import { computeSmartAutoLayout } from './engine/autoLayout.ts';
 import { computeMemoryMetrics, generateTeensyCode } from './engine/codegen.ts';
 import { validateFsmProject } from './engine/drc.ts';
 import {
@@ -111,6 +112,28 @@ export default function App() {
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>('state_acquire');
   const [selectedTransitionId, setSelectedTransitionId] = useState<string | null>(null);
+
+  // Undo / Redo History Stacks (capped at 40 snapshots)
+  const [undoStack, setUndoStack] = useState<FsmProject[]>([]);
+  const [redoStack, setRedoStack] = useState<FsmProject[]>([]);
+  const lastHistoryPushRef = useRef<number>(0);
+
+  const commitProject = useCallback(
+    (updater: (prev: FsmProject) => FsmProject, coalesce = false) => {
+      setProject((prev) => {
+        const next = updater(prev);
+        if (next === prev) return prev;
+        const now = Date.now();
+        if (!coalesce || now - lastHistoryPushRef.current > 600) {
+          setUndoStack((st) => [...st.slice(-39), prev]);
+          setRedoStack([]);
+          lastHistoryPushRef.current = now;
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   // Real FSM Simulator State (driven by src/engine/simulator.ts)
   const [simCtx, setSimCtx] = useState<SimContext | null>(null);
@@ -232,30 +255,37 @@ export default function App() {
 
   const updateNode = useCallback(
     (nodeId: string, patch: Partial<FsmStateNode>) => {
-      setProject((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
-        pins:
-          patch.name !== undefined
-            ? prev.pins.map((p) =>
-                p.stateId === nodeId ? { ...p, stateName: patch.name! } : p
-              )
-            : prev.pins,
-      }));
+      const isDragMove = Object.keys(patch).length === 1 && 'position' in patch;
+      commitProject(
+        (prev) => ({
+          ...prev,
+          nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
+          pins:
+            patch.name !== undefined
+              ? prev.pins.map((p) =>
+                  p.stateId === nodeId ? { ...p, stateName: patch.name! } : p
+                )
+              : prev.pins,
+        }),
+        !isDragMove
+      );
     },
-    []
+    [commitProject]
   );
 
   const updateTransition = useCallback(
     (transitionId: string, patch: Partial<FsmTransition>) => {
-      setProject((prev) => ({
-        ...prev,
-        transitions: prev.transitions.map((t) =>
-          t.id === transitionId ? { ...t, ...patch } : t
-        ),
-      }));
+      commitProject(
+        (prev) => ({
+          ...prev,
+          transitions: prev.transitions.map((t) =>
+            t.id === transitionId ? { ...t, ...patch } : t
+          ),
+        }),
+        true
+      );
     },
-    []
+    [commitProject]
   );
 
   const addStateNode = useCallback(
@@ -267,7 +297,7 @@ export default function App() {
       extras?: Partial<FsmStateNode>,
       suggestedPins?: Array<Omit<PinAssignment, 'id' | 'stateId' | 'stateName'>>
     ) => {
-      setProject((prev) => {
+      commitProject((prev) => {
         const idx = prev.nodes.filter((n) => n.type !== 'entry').length + 1;
         const hexId = `0x${idx.toString(16).padStart(2, '0')}`;
         const baseName =
@@ -355,7 +385,7 @@ export default function App() {
         };
       });
     },
-    []
+    [commitProject]
   );
 
   const handleInsertPaletteItem = useCallback(
@@ -412,7 +442,7 @@ export default function App() {
           kind: item.triggerTemplate.kind,
           pillLabel: item.triggerTemplate.label,
         };
-        setProject((prev) => ({
+        commitProject((prev) => ({
           ...prev,
           transitions: [...prev.transitions, newTr],
         }));
@@ -420,12 +450,12 @@ export default function App() {
         setSelectedTransitionId(newTr.id);
       }
     },
-    [addStateNode, appendBuildLog, project.nodes, project.transitions, selectedNodeId]
+    [addStateNode, appendBuildLog, commitProject, project.nodes, project.transitions, selectedNodeId]
   );
 
   const handleConnectTransition = useCallback(
     (source: string, target: string) => {
-      setProject((prev) => {
+      commitProject((prev) => {
         const prio = prev.transitions.filter((t) => t.source === source).length + 1;
         const targetNode = prev.nodes.find((n) => n.id === target);
         const isFault = targetNode?.type === 'fault';
@@ -449,7 +479,7 @@ export default function App() {
         return { ...prev, transitions: [...prev.transitions, tr] };
       });
     },
-    []
+    [commitProject]
   );
 
   const handleAddGuardTransition = useCallback(
@@ -463,39 +493,115 @@ export default function App() {
   );
 
   const handleAutoLayout = useCallback(() => {
-    setProject((prev) => {
-      const entry = prev.nodes.find((n) => n.type === 'entry');
-      const others = [...prev.nodes.filter((n) => n.type !== 'entry')].sort((a, b) =>
-        a.hexId.localeCompare(b.hexId)
-      );
-      const laidOut: FsmStateNode[] = [];
-      if (entry) {
-        laidOut.push({ ...entry, position: { x: 248, y: 12 } });
+    commitProject((prev) => ({
+      ...prev,
+      nodes: computeSmartAutoLayout(prev.nodes, prev.transitions),
+    }));
+  }, [commitProject]);
+
+  const handleUndo = useCallback(() => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((u) => u.slice(0, -1));
+    setRedoStack((r) => [...r.slice(-39), project]);
+    setProject(previous);
+  }, [project, undoStack]);
+
+  const handleRedo = useCallback(() => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((r) => r.slice(0, -1));
+    setUndoStack((u) => [...u.slice(-39), project]);
+    setProject(next);
+  }, [project, redoStack]);
+
+  const canDeleteSelected = useMemo(() => {
+    if (selectedTransitionId) {
+      const tr = project.transitions.find((t) => t.id === selectedTransitionId);
+      return Boolean(tr && tr.kind !== 'entry');
+    }
+    if (selectedNodeId) {
+      const nd = project.nodes.find((n) => n.id === selectedNodeId);
+      return Boolean(nd && nd.type !== 'entry');
+    }
+    return false;
+  }, [project.nodes, project.transitions, selectedNodeId, selectedTransitionId]);
+
+  const handleDeleteSelected = useCallback(() => {
+    if (selectedTransitionId) {
+      const tr = project.transitions.find((t) => t.id === selectedTransitionId);
+      if (!tr || tr.kind === 'entry') return;
+      commitProject((prev) => ({
+        ...prev,
+        transitions: prev.transitions.filter((t) => t.id !== selectedTransitionId),
+      }));
+      setSelectedTransitionId(null);
+      appendBuildLog(`[Canvas] Deleted transition ${tr.pillLabel || tr.id}.`, 'normal');
+      return;
+    }
+    if (selectedNodeId) {
+      const nd = project.nodes.find((n) => n.id === selectedNodeId);
+      if (!nd || nd.type === 'entry') {
+        appendBuildLog('[Canvas] Entry Point cannot be deleted (DRC-001).', 'warn');
+        return;
       }
-      others.forEach((node, idx) => {
-        if (idx === 0) {
-          laidOut.push({ ...node, position: { x: 176, y: 74 } });
-          return;
-        }
-        const pairIdx = idx - 1;
-        const col = pairIdx % 2;
-        const row = Math.floor(pairIdx / 2);
-        laidOut.push({
-          ...node,
-          position: {
-            x: col === 0 ? 16 : 320,
-            y: 204 + row * 160,
-          },
-        });
-      });
-      return { ...prev, nodes: laidOut };
-    });
-  }, []);
+      commitProject((prev) => ({
+        ...prev,
+        nodes: prev.nodes.filter((n) => n.id !== selectedNodeId),
+        transitions: prev.transitions.filter(
+          (t) => t.source !== selectedNodeId && t.target !== selectedNodeId
+        ),
+        pins: prev.pins.filter((p) => p.stateId !== selectedNodeId),
+      }));
+      setSelectedNodeId(null);
+      appendBuildLog(`[Canvas] Deleted state ${nd.name} and its incident wires.`, 'normal');
+    }
+  }, [appendBuildLog, commitProject, project.nodes, project.transitions, selectedNodeId, selectedTransitionId]);
 
   const handleSaveProject = useCallback(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
     appendBuildLog(`[Workspace] Saved ${project.name} to localStorage.`, 'success');
   }, [project, appendBuildLog]);
+
+  // Global IDE keyboard shortcuts (Undo / Redo / Delete / Save)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable ||
+            target.closest('.cm-editor'))
+      );
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        handleSaveProject();
+        return;
+      }
+      if (inEditable) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (canDeleteSelected) {
+          e.preventDefault();
+          handleDeleteSelected();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canDeleteSelected, handleDeleteSelected, handleRedo, handleSaveProject, handleUndo]);
 
   const handleVerify = useCallback(async () => {
     setBottomVisible(true);
@@ -758,7 +864,8 @@ export default function App() {
   const transitionCount = project.transitions.filter((t) => t.kind !== 'entry').length;
 
   return (
-    <FluentProvider theme={fluentTealLightTheme} className="h-full w-full flex flex-col overflow-hidden">
+    <FluentProvider theme={fluentTealLightTheme}>
+      <div className="h-screen w-screen flex flex-col overflow-hidden bg-white">
       <TopChrome
         projectName={project.name}
         board={project.board}
@@ -845,6 +952,12 @@ export default function App() {
                   activeElapsedMs={simCtx ? simCtx.stateTimerUs / 1000 : 0}
                   problems={problems}
                   snapToGrid={snapToGrid}
+                  canUndo={undoStack.length > 0}
+                  canRedo={redoStack.length > 0}
+                  canDelete={canDeleteSelected}
+                  onUndo={handleUndo}
+                  onRedo={handleRedo}
+                  onDeleteSelected={handleDeleteSelected}
                   onToggleSnapGrid={() => setSnapToGrid((s) => !s)}
                   onAutoLayout={handleAutoLayout}
                   onSelectNode={(id) => {
@@ -991,6 +1104,7 @@ export default function App() {
           setRightTab('inspector');
         }}
       />
+      </div>
     </FluentProvider>
   );
 }

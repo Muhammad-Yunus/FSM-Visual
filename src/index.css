@@ -38,6 +38,30 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+/* Keep Fluent UI v9 root provider full-size and portal host transparent/zero-flow */
+#root > .fui-FluentProvider {
+  height: 100%;
+  width: 100%;
+  display: block;
+}
+
+body > .fui-FluentProvider {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  background: transparent !important;
+  pointer-events: none !important;
+  z-index: 9999 !important;
+}
+
+body > .fui-FluentProvider > * {
+  pointer-events: auto;
+}
+
 .font-mono-code {
   font-family: var(--fsm-font-mono);
   font-variant-numeric: tabular-nums;

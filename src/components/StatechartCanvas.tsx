@@ -21,6 +21,9 @@ import {
   ArrowClockwise16Regular,
   ArrowEnterLeftRegular,
   ArrowExit16Regular,
+  ArrowRedo16Regular,
+  ArrowUndo16Regular,
+  Delete16Regular,
   FullScreenMaximize16Regular,
   GridDots16Regular,
   Subtract16Regular,
@@ -246,6 +249,7 @@ const StateCardNodeComponent: React.FC<NodeProps> = ({ data, selected }) => {
 interface TransitionEdgeData extends Record<string, unknown> {
   transition: FsmTransition;
   hasError: boolean;
+  bypass?: 'above' | 'below' | 'right';
 }
 
 interface MidArrowMeta {
@@ -308,6 +312,9 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
     targetX < sourceX - 40 &&
     targetY > sourceY + 20;
 
+  const isBypassAbove = !isSelf && edgeData?.bypass === 'above';
+  const isBypassRight = !isSelf && edgeData?.bypass === 'right';
+
   if (isSelf) {
     const loopW = 24;
     const r = 7;
@@ -331,6 +338,36 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
       labelX: fallbackMidX + 24,
       labelY: fallbackMidY,
     };
+  } else if (isBypassAbove) {
+    const archY = Math.min(sourceY, targetY) - 42;
+    const r = 10;
+    const dir = targetX >= sourceX ? 1 : -1;
+    edgePath = [
+      `M ${sourceX} ${sourceY}`,
+      `L ${sourceX} ${archY + r}`,
+      `Q ${sourceX} ${archY} ${sourceX + dir * r} ${archY}`,
+      `L ${targetX - dir * r} ${archY}`,
+      `Q ${targetX} ${archY} ${targetX} ${archY + r}`,
+      `L ${targetX} ${targetY}`,
+    ].join(' ');
+    const midX = (sourceX + targetX) / 2;
+    const angle = dir >= 0 ? 0 : 180;
+    forcedMid = { x: midX, y: archY, angle, labelX: midX, labelY: archY - 16 };
+  } else if (isBypassRight) {
+    const archX = Math.max(sourceX, targetX) + 48;
+    const r = 10;
+    const dir = targetY >= sourceY ? 1 : -1;
+    edgePath = [
+      `M ${sourceX} ${sourceY}`,
+      `L ${archX - r} ${sourceY}`,
+      `Q ${archX} ${sourceY} ${archX} ${sourceY + dir * r}`,
+      `L ${archX} ${targetY - dir * r}`,
+      `Q ${archX} ${targetY} ${archX - r} ${targetY}`,
+      `L ${targetX} ${targetY}`,
+    ].join(' ');
+    const midY = (sourceY + targetY) / 2;
+    const angle = dir >= 0 ? 90 : -90;
+    forcedMid = { x: archX, y: midY, angle, labelX: archX + 46, labelY: midY };
   } else if (isSameRowHorizontal) {
     // Razor-straight horizontal wire across the open gutter (zero micro-jogs!)
     const midX = (sourceX + targetX) / 2;
@@ -550,8 +587,9 @@ const EDGE_TYPES = {
 function computeSmartHandles(
   src: FsmStateNode | undefined,
   tgt: FsmStateNode | undefined,
-  isSelf: boolean
-): { sourceHandle: string; targetHandle: string } {
+  isSelf: boolean,
+  allNodes: FsmStateNode[]
+): { sourceHandle: string; targetHandle: string; bypass?: 'above' | 'below' | 'right' } {
   if (isSelf) {
     return { sourceHandle: 'right', targetHandle: 'right-in' };
   }
@@ -565,6 +603,46 @@ function computeSmartHandles(
   const dx = tgt.position.x - src.position.x;
   const dy = tgt.position.y - src.position.y;
 
+  // Detect if another card sits directly between src and tgt horizontally
+  const hasHorizontalBlocker =
+    Math.abs(dy) < 90 &&
+    Math.abs(dx) > 220 &&
+    allNodes.some((n) => {
+      if (n.id === src.id || n.id === tgt.id || n.type === 'entry') return false;
+      const minX = Math.min(src.position.x, tgt.position.x) + 120;
+      const maxX = Math.max(src.position.x, tgt.position.x) - 20;
+      const sameRow = Math.abs(n.position.y - (src.position.y + tgt.position.y) / 2) < 76;
+      return sameRow && n.position.x > minX && n.position.x < maxX;
+    });
+
+  if (hasHorizontalBlocker) {
+    return {
+      sourceHandle: 'top-out',
+      targetHandle: 'top',
+      bypass: 'above',
+    };
+  }
+
+  // Detect if another card sits directly between src and tgt vertically
+  const hasVerticalBlocker =
+    Math.abs(dx) < 120 &&
+    Math.abs(dy) > 200 &&
+    allNodes.some((n) => {
+      if (n.id === src.id || n.id === tgt.id || n.type === 'entry') return false;
+      const minY = Math.min(src.position.y, tgt.position.y) + 60;
+      const maxY = Math.max(src.position.y, tgt.position.y) - 20;
+      const sameCol = Math.abs(n.position.x - (src.position.x + tgt.position.x) / 2) < 120;
+      return sameCol && n.position.y > minY && n.position.y < maxY;
+    });
+
+  if (hasVerticalBlocker) {
+    return {
+      sourceHandle: 'right-mid',
+      targetHandle: 'right-in',
+      bypass: 'right',
+    };
+  }
+
   // Target significantly to the right (same row) -> dead-straight horizontal wire
   if (dx > 90 && Math.abs(dy) < 110) {
     return { sourceHandle: 'right-mid', targetHandle: 'left' };
@@ -577,11 +655,11 @@ function computeSmartHandles(
   if (dy < -40) {
     return { sourceHandle: 'top-out', targetHandle: 'bottom-in' };
   }
-  // Diagonal down-left from STATE_INIT -> STATE_IDLE (clean outer L-bend)
+  // Diagonal down-left from top row (e.g. STATE_INIT -> STATE_IDLE)
   if (src.position.y < 140 && dx < -80) {
     return { sourceHandle: 'left-out', targetHandle: 'top' };
   }
-  // Diagonal down-right from top row -> STATE_ACQUIRE
+  // Diagonal down-right from top row -> right column
   if (src.position.y < 140 && dx > 80) {
     return { sourceHandle: 'right-mid', targetHandle: 'top' };
   }
@@ -606,6 +684,12 @@ interface StatechartCanvasInnerProps {
   activeElapsedMs: number;
   problems: DrcProblem[];
   snapToGrid: boolean;
+  canUndo: boolean;
+  canRedo: boolean;
+  canDelete: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onDeleteSelected: () => void;
   onToggleSnapGrid: () => void;
   onAutoLayout: () => void;
   onSelectNode: (nodeId: string | null) => void;
@@ -626,6 +710,12 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
   activeElapsedMs,
   problems,
   snapToGrid,
+  canUndo,
+  canRedo,
+  canDelete,
+  onUndo,
+  onRedo,
+  onDeleteSelected,
   onToggleSnapGrid,
   onAutoLayout,
   onSelectNode,
@@ -713,10 +803,11 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
     () =>
       transitions.map((t) => {
         const isSelf = t.source === t.target;
-        const { sourceHandle, targetHandle } = computeSmartHandles(
+        const { sourceHandle, targetHandle, bypass } = computeSmartHandles(
           nodeMap.get(t.source),
           nodeMap.get(t.target),
-          isSelf
+          isSelf,
+          fsmNodes
         );
         return {
           id: t.id,
@@ -729,10 +820,11 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
           data: {
             transition: t,
             hasError: errorTargets.has(t.id),
+            bypass,
           },
         };
       }),
-    [transitions, nodeMap, selectedTransitionId, errorTargets]
+    [transitions, nodeMap, fsmNodes, selectedTransitionId, errorTargets]
   );
 
   const [nodes, setNodes, onNodesChange] = useNodesState(rfNodes);
@@ -779,30 +871,54 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
 
   return (
     <div className="h-full w-full flex flex-col bg-white overflow-hidden">
-      {/* Slim Canvas Toolbar */}
-      <div className="h-[34px] px-3 flex items-center justify-between border-b border-[#E1DFDD] bg-white shrink-0">
+      {/* Slim Canvas Toolbar — clean, no duplicate zoom label */}
+      <div className="h-[34px] px-3 flex items-center justify-between gap-2 border-b border-[#E1DFDD] bg-white shrink-0">
         <span className="text-[13px] font-semibold text-[#242424] truncate">
-          Statechart Diagram - {projectName.replace(/\./g, '_')}
+          Statechart Diagram — {projectName.replace(/\./g, '_')}
         </span>
-        <div className="flex items-center gap-1.5 text-[11.5px] text-[#424242]">
+        <div className="flex items-center gap-1 text-[11.5px] text-[#424242] shrink-0">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={onUndo}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+            className="p-1 rounded-[4px] hover:bg-[#F5F5F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <ArrowUndo16Regular />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={onRedo}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+            className="p-1 rounded-[4px] hover:bg-[#F5F5F5] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+          >
+            <ArrowRedo16Regular />
+          </button>
+          <button
+            type="button"
+            disabled={!canDelete}
+            onClick={onDeleteSelected}
+            title="Delete selected block or transition (Delete)"
+            aria-label="Delete selected block"
+            className="p-1 rounded-[4px] hover:bg-[#FDE7E9] hover:text-[#D13438] disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#424242] cursor-pointer"
+          >
+            <Delete16Regular />
+          </button>
+          <span className="w-[1px] h-4 bg-[#E1DFDD] mx-1" />
           <button
             type="button"
             onClick={() => {
               onAutoLayout();
               setTimeout(() => fitDiagramWithLoops(220), 60);
             }}
+            title="Interconnect-aware Auto-Layout"
             className="flex items-center gap-1 px-2 py-1 rounded-[4px] hover:bg-[#F5F5F5] cursor-pointer whitespace-nowrap"
           >
             <ArrowClockwise16Regular />
             <span>Auto-Layout</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => fitDiagramWithLoops(200)}
-            className="flex items-center gap-1 px-2 py-1 rounded-[4px] hover:bg-[#F5F5F5] cursor-pointer whitespace-nowrap"
-          >
-            <FullScreenMaximize16Regular />
-            <span>Fit View</span>
           </button>
           <button
             type="button"
@@ -815,14 +931,6 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
           >
             <GridDots16Regular />
             <span>Snap Grid</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => zoomTo(1, { duration: 150 })}
-            className="px-2 py-1 rounded-[4px] hover:bg-[#F5F5F5] font-mono-code cursor-pointer whitespace-nowrap"
-            title="Reset zoom to 100%"
-          >
-            Zoom {zoomPercent}%
           </button>
         </div>
       </div>
@@ -888,12 +996,13 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
           <span>Global: Watchdog — {globalWatchdogTarget}</span>
         </button>
 
-        {/* Floating Bottom-Right Horizontal Zoom Pill */}
+        {/* Floating Bottom-Right Horizontal Zoom & Fit-to-Page Pill */}
         <div className="absolute bottom-3 right-3 z-10 flex items-center rounded-[4px] bg-white border border-[#E1DFDD] shadow-xs overflow-hidden text-[11.5px]">
           <button
             type="button"
             onClick={() => zoomOut({ duration: 140 })}
             aria-label="Zoom out"
+            title="Zoom out"
             className="px-2 py-1 text-[#424242] hover:bg-[#F5F5F5] cursor-pointer"
           >
             <Subtract16Regular />
@@ -901,6 +1010,7 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
           <button
             type="button"
             onClick={() => zoomTo(1, { duration: 140 })}
+            title="Reset zoom to 100%"
             className="px-2.5 py-1 border-x border-[#E1DFDD] font-mono-code text-[#242424] hover:bg-[#F5F5F5] cursor-pointer"
           >
             {zoomPercent}%
@@ -909,9 +1019,19 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
             type="button"
             onClick={() => zoomIn({ duration: 140 })}
             aria-label="Zoom in"
+            title="Zoom in"
             className="px-2 py-1 text-[#424242] hover:bg-[#F5F5F5] cursor-pointer"
           >
             <Add16Regular />
+          </button>
+          <button
+            type="button"
+            onClick={() => fitDiagramWithLoops(200)}
+            aria-label="Fit to page"
+            title="Fit diagram to page"
+            className="px-2 py-1 border-l border-[#E1DFDD] text-[#424242] hover:bg-[#E6F4F1] hover:text-[#008272] cursor-pointer flex items-center gap-1"
+          >
+            <FullScreenMaximize16Regular />
           </button>
         </div>
       </div>

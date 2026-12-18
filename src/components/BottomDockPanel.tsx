@@ -291,37 +291,39 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
         </div>
       )}
 
-      {/* Serial Command Input Bar */}
-      <form
-        onSubmit={handleSend}
-        className="h-[34px] px-3 flex items-center gap-2 border-t border-[#E1DFDD] bg-[#FAFAFA] shrink-0"
-      >
-        <input
-          type="text"
-          value={serialInput}
-          onChange={(e) => setSerialInput(e.target.value)}
-          placeholder="Send serial command to Teensy 4.1... (e.g. trigger_fault=1)"
-          className="flex-1 h-[26px] px-2.5 rounded-[4px] border border-[#D1D1D1] bg-white text-[12px] font-mono-code text-[#242424] placeholder-[#8A8886] focus:outline-none focus:border-[#008272]"
-        />
-        <button
-          type="submit"
-          className="h-[26px] px-3 rounded-[4px] bg-[#008272] hover:bg-[#006B5E] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+      {/* Serial Command Input Bar — Serial Monitor tab only */}
+      {activeTab === 'serial' && (
+        <form
+          onSubmit={handleSend}
+          className="h-[34px] px-3 flex items-center gap-2 border-t border-[#E1DFDD] bg-[#FAFAFA] shrink-0"
         >
-          <Send16Regular />
-          <span>Send</span>
-        </button>
-        <select
-          value={lineEnding}
-          onChange={(e) => setLineEnding(e.target.value)}
-          aria-label="Serial line ending"
-          className="h-[26px] px-2 rounded-[4px] border border-[#D1D1D1] bg-white text-[11.5px] text-[#242424]"
-        >
-          <option value="NL & CR">NL &amp; CR</option>
-          <option value="NL">Newline (LF)</option>
-          <option value="CR">Carriage Return</option>
-          <option value="None">No Line Ending</option>
-        </select>
-      </form>
+          <input
+            type="text"
+            value={serialInput}
+            onChange={(e) => setSerialInput(e.target.value)}
+            placeholder="Send serial command to Teensy 4.1... (e.g. trigger_fault=1)"
+            className="flex-1 h-[26px] px-2.5 rounded-[4px] border border-[#D1D1D1] bg-white text-[12px] font-mono-code text-[#242424] placeholder-[#8A8886] focus:outline-none focus:border-[#008272]"
+          />
+          <button
+            type="submit"
+            className="h-[26px] px-3 rounded-[4px] bg-[#008272] hover:bg-[#006B5E] text-white text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          >
+            <Send16Regular />
+            <span>Send</span>
+          </button>
+          <select
+            value={lineEnding}
+            onChange={(e) => setLineEnding(e.target.value)}
+            aria-label="Serial line ending"
+            className="h-[26px] px-2 rounded-[4px] border border-[#D1D1D1] bg-white text-[11.5px] text-[#242424]"
+          >
+            <option value="NL & CR">NL &amp; CR</option>
+            <option value="NL">Newline (LF)</option>
+            <option value="CR">Carriage Return</option>
+            <option value="None">No Line Ending</option>
+          </select>
+        </form>
+      )}
     </section>
   );
 };
