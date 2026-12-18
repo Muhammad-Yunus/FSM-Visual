@@ -577,9 +577,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
             const relaxStack = (items: Array<{ pin: PinAssignment; anchorY: number; badgeY: number }>) => {
               const sorted = [...items].sort((a, b) => a.anchorY - b.anchorY);
-              const MIN_GAP = 42;
-              const MIN_Y = 30;
-              const MAX_Y = CARD_H - 54;
+              const MIN_GAP = 22;
+              const MIN_Y = 20;
+              const MAX_Y = CARD_H - 42;
               for (let i = 1; i < sorted.length; i++) {
                 if (sorted[i].badgeY - sorted[i - 1].badgeY < MIN_GAP) {
                   sorted[i].badgeY = sorted[i - 1].badgeY + MIN_GAP;
@@ -796,7 +796,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   );
                 })}
 
-                {/* Left side callout badges */}
+                {/* Left side callout badges (pin name only) */}
                 {leftItems.map(({ pin, badgeY }) => {
                   const isSel = selectedPinId === pin.id;
                   const tone = pinTone(pin.category);
@@ -804,6 +804,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     <button
                       key={pin.id}
                       type="button"
+                      title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                       onClick={() => setSelectedPinId(pin.id)}
                       style={{
                         top: `${badgeY}px`,
@@ -814,19 +815,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         backgroundColor: tone.bg,
                         color: tone.text,
                       }}
-                      className={`absolute z-20 text-left px-1.5 py-[3px] rounded-[4px] border text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
+                      className={`absolute z-20 text-left px-1.5 py-[2px] rounded-[4px] border text-[8.5px] font-mono-code font-semibold leading-tight truncate shadow-2xs cursor-pointer ${
                         isSel ? 'ring-2 ring-[#008272]' : ''
                       }`}
                     >
-                      <div className="font-semibold truncate">{pin.name}</div>
-                      <div className="font-mono-code text-[7px] opacity-90 truncate">
-                        {pin.pinLabel} • {pin.stateName.replace(/^STATE_/, '')}
-                      </div>
+                      {pin.name}
                     </button>
                   );
                 })}
 
-                {/* Right side callout badges */}
+                {/* Right side callout badges (pin name only) */}
                 {rightItems.map(({ pin, badgeY }) => {
                   const isSel = selectedPinId === pin.id;
                   const tone = pinTone(pin.category);
@@ -834,6 +832,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                     <button
                       key={pin.id}
                       type="button"
+                      title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                       onClick={() => setSelectedPinId(pin.id)}
                       style={{
                         top: `${badgeY}px`,
@@ -844,19 +843,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         backgroundColor: tone.bg,
                         color: tone.text,
                       }}
-                      className={`absolute z-20 text-right px-1.5 py-[3px] rounded-[4px] border text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
+                      className={`absolute z-20 text-right px-1.5 py-[2px] rounded-[4px] border text-[8.5px] font-mono-code font-semibold leading-tight truncate shadow-2xs cursor-pointer ${
                         isSel ? 'ring-2 ring-[#008272]' : ''
                       }`}
                     >
-                      <div className="font-semibold truncate">{pin.name}</div>
-                      <div className="font-mono-code text-[7px] opacity-90 truncate">
-                        {pin.pinLabel} • {pin.stateName.replace(/^STATE_/, '')}
-                      </div>
+                      {pin.name}
                     </button>
                   );
                 })}
 
-                {/* Bottom SDIO badge */}
+                {/* Bottom SDIO badge (pin name only) */}
                 {bottomItems.length > 0 && (
                   <div className="absolute bottom-1.5 left-0 right-0 z-20 flex items-center justify-center gap-1">
                     {bottomItems.map((pin) => {
@@ -865,15 +861,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         <button
                           key={pin.id}
                           type="button"
+                          title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                           onClick={() => setSelectedPinId(pin.id)}
-                          className={`px-2 py-0.5 rounded-[4px] border border-[#008272] bg-[#E6F4F1] text-[#008272] text-[8.5px] leading-tight shadow-2xs cursor-pointer ${
+                          className={`px-2 py-[2px] rounded-[4px] border border-[#008272] bg-[#E6F4F1] text-[#008272] text-[8.5px] font-mono-code font-semibold leading-tight shadow-2xs cursor-pointer ${
                             isSel ? 'ring-2 ring-[#008272]' : ''
                           }`}
                         >
-                          <span className="font-semibold">{pin.pinLabel} • {pin.name}</span>{' '}
-                          <span className="font-mono-code text-[7.5px] opacity-85">
-                            ({pin.stateName})
-                          </span>
+                          {pin.name}
                         </button>
                       );
                     })}
