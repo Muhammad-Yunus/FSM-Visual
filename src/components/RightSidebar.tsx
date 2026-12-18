@@ -529,22 +529,26 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
             </p>
           </div>
 
-          {/* Realistic Top-Down Teensy 4.1 Board Photo with Interactive Callout Pins */}
-          <div className="relative w-full h-[290px] rounded-[6px] border border-[#E1DFDD] bg-white flex items-center justify-center overflow-hidden shrink-0">
+          {/* Real Official PJRC Teensy 4.1 Top-Down Photograph with Interactive Callout Pins */}
+          <div className="relative w-full h-[304px] rounded-[6px] border border-[#E1DFDD] bg-white flex flex-col items-center justify-center overflow-hidden shrink-0 px-2 pt-2 pb-7">
             <img
-              src="/src/assets/images/teensy41_board_topdown_1797605252801.jpg"
-              alt="PJRC Teensy 4.1 top-down microcontroller board"
-              referrerPolicy="no-referrer"
-              className="h-[272px] w-auto object-contain select-none pointer-events-none"
+              src="/src/assets/images/teensy41_real_pjrc.jpg"
+              alt="Official PJRC Teensy 4.1 top-down microcontroller board photograph"
+              className="h-[258px] w-auto object-contain select-none pointer-events-none"
             />
 
-            {/* Left Side Interactive Callout Badges */}
-            <div className="absolute left-1.5 top-3 bottom-3 flex flex-col justify-around pointer-events-auto">
+            {/* Left Side Interactive Callout Badges (pins 0..12, 24..32) */}
+            <div className="absolute left-1.5 top-2.5 bottom-8 flex flex-col justify-around pointer-events-auto max-w-[100px]">
               {project.pins
                 .filter((p) => {
                   const spec = findPinSpec(p.pinNumber);
                   return spec?.boardSide === 'left';
                 })
+                .sort(
+                  (a, b) =>
+                    (findPinSpec(a.pinNumber)?.anchorY ?? 0) -
+                    (findPinSpec(b.pinNumber)?.anchorY ?? 0)
+                )
                 .map((pin) => {
                   const isSel = selectedPinId === pin.id;
                   const badgeTone =
@@ -558,14 +562,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       key={pin.id}
                       type="button"
                       onClick={() => setSelectedPinId(pin.id)}
-                      className={`text-left px-1.5 py-0.5 rounded-[4px] border text-[9.5px] leading-tight shadow-2xs cursor-pointer transition-transform ${badgeTone} ${
+                      className={`text-left px-1.5 py-0.5 rounded-[4px] border text-[9px] leading-tight shadow-2xs cursor-pointer transition-transform ${badgeTone} ${
                         isSel ? 'ring-2 ring-[#008272] scale-105' : ''
                       }`}
                     >
-                      <div className="font-semibold">
+                      <div className="font-semibold truncate">
                         {pin.pinLabel} • {pin.name}
                       </div>
-                      <div className="font-mono-code text-[8.5px] opacity-85">
+                      <div className="font-mono-code text-[8px] opacity-85 truncate">
                         {pin.stateName}
                       </div>
                     </button>
@@ -573,12 +577,52 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                 })}
             </div>
 
-            {/* Right / Bottom Interactive Callout Badges */}
-            <div className="absolute right-1.5 top-3 bottom-3 flex flex-col justify-end gap-2 pointer-events-auto">
+            {/* Right Side Interactive Callout Badges (pins 13..23, 33..41) */}
+            <div className="absolute right-1.5 top-2.5 bottom-8 flex flex-col justify-around pointer-events-auto max-w-[104px]">
               {project.pins
                 .filter((p) => {
                   const spec = findPinSpec(p.pinNumber);
-                  return !spec || spec.boardSide !== 'left';
+                  return spec?.boardSide === 'right';
+                })
+                .sort(
+                  (a, b) =>
+                    (findPinSpec(a.pinNumber)?.anchorY ?? 0) -
+                    (findPinSpec(b.pinNumber)?.anchorY ?? 0)
+                )
+                .map((pin) => {
+                  const isSel = selectedPinId === pin.id;
+                  const badgeTone =
+                    pin.category === 'analog'
+                      ? 'border-[#C87D0A] bg-[#FFF4E5] text-[#9A5B00]'
+                      : pin.category === 'i2c'
+                      ? 'border-[#6264A7] bg-[#F3F2F8] text-[#464775]'
+                      : 'border-[#008272] bg-[#E6F4F1] text-[#008272]';
+                  return (
+                    <button
+                      key={pin.id}
+                      type="button"
+                      onClick={() => setSelectedPinId(pin.id)}
+                      className={`text-right px-1.5 py-0.5 rounded-[4px] border text-[9px] leading-tight shadow-2xs cursor-pointer transition-transform ${badgeTone} ${
+                        isSel ? 'ring-2 ring-[#008272] scale-105' : ''
+                      }`}
+                    >
+                      <div className="font-semibold truncate">
+                        {pin.pinLabel} • {pin.name}
+                      </div>
+                      <div className="font-mono-code text-[8px] opacity-85 truncate">
+                        {pin.stateName}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+
+            {/* Bottom Callout Badges (onboard micro-SD / SDIO) */}
+            <div className="absolute bottom-1.5 left-1.5 right-1.5 flex items-center justify-center gap-1.5 pointer-events-auto">
+              {project.pins
+                .filter((p) => {
+                  const spec = findPinSpec(p.pinNumber);
+                  return !spec || spec.boardSide === 'bottom';
                 })
                 .map((pin) => {
                   const isSel = selectedPinId === pin.id;
@@ -587,16 +631,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       key={pin.id}
                       type="button"
                       onClick={() => setSelectedPinId(pin.id)}
-                      className={`text-right px-1.5 py-0.5 rounded-[4px] border border-[#008272] bg-[#E6F4F1] text-[#008272] text-[9.5px] leading-tight shadow-2xs cursor-pointer ${
+                      className={`text-center px-2 py-0.5 rounded-[4px] border border-[#008272] bg-[#E6F4F1]/95 text-[#008272] text-[9px] leading-tight shadow-2xs cursor-pointer ${
                         isSel ? 'ring-2 ring-[#008272]' : ''
                       }`}
                     >
-                      <div className="font-semibold">
+                      <span className="font-semibold">
                         {pin.pinLabel} • {pin.name}
-                      </div>
-                      <div className="font-mono-code text-[8.5px] opacity-85">
-                        {pin.stateName}
-                      </div>
+                      </span>{' '}
+                      <span className="font-mono-code text-[8px] opacity-85">
+                        ({pin.stateName})
+                      </span>
                     </button>
                   );
                 })}

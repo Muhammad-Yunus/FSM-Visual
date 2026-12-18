@@ -82,22 +82,28 @@ const UART_MAP: Record<number, TeensyPinSpec['uartBus']> = {
   35: { bus: 'Serial8', role: 'TX' },
 };
 
-// Left side physical header rows (top to bottom): VIN, GND, 3.3V, 0..23 -> 24 rows from y=14% to y=87%
-// Right side physical header rows (top to bottom): GND, 3.3V, 24..41... -> mapped cleanly
+// Real PJRC Teensy 4.1 top-down orientation (Micro-USB at top, micro-SD at bottom):
+// Left edge  (top->bottom, 24 pads): G, 0..12, 3V, 24..32
+// Right edge (top->bottom, 24 pads): 5V, G, 3V, 23..13, G, 41..33
+const LEFT_ROW_ORDER: ReadonlyArray<number | null> = [
+  null, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, null, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+];
+const RIGHT_ROW_ORDER: ReadonlyArray<number | null> = [
+  null, null, null, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, null, 41, 40, 39, 38, 37, 36, 35, 34, 33,
+];
+
 export const TEENSY_41_PIN_SPECS: TeensyPinSpec[] = (() => {
   const specs: TeensyPinSpec[] = [];
 
-  // Left edge pins 0..12 (rows 3..15 out of 24), and 13..23 on left/bottom-left
-  // In Teensy 4.1 top-down USB-at-top orientation:
-  // Left edge top->bottom: GND, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 | (then 24..32 on bottom-left? Actually standard Teensy 4.1: left=GND,0..12,24..32; right=VIN,GND,3.3V,23..13,41..33)
-  // On our generated top-down board image: left silkscreen goes 0..21 down the left side; right silkscreen has header holes all along the right side.
   for (let pin = 0; pin <= 41; pin++) {
     const analogChannel = ANALOG_MAP[pin];
     const label = analogChannel ? `${pin}/${analogChannel}` : String(pin);
-    const onLeft = pin <= 23;
-    const rowIdx = onLeft ? Math.min(pin, 21) : Math.min(41 - pin, 21);
-    const anchorY = 21 + (rowIdx / 21) * 65;
-    const anchorX = onLeft ? 29.5 : 70.5;
+    const leftIdx = LEFT_ROW_ORDER.indexOf(pin);
+    const rightIdx = RIGHT_ROW_ORDER.indexOf(pin);
+    const onLeft = leftIdx !== -1;
+    const rowIdx = onLeft ? leftIdx : Math.max(0, rightIdx);
+    const anchorY = 6 + (rowIdx / 23) * 88;
+    const anchorX = onLeft ? 8 : 92;
 
     specs.push({
       pinKey: analogChannel ? `${pin}/${analogChannel}` : String(pin),
@@ -123,8 +129,8 @@ export const TEENSY_41_PIN_SPECS: TeensyPinSpec[] = (() => {
     supportsAdc: false,
     supportsPwm: false,
     boardSide: 'bottom',
-    anchorX: 52,
-    anchorY: 77,
+    anchorX: 50,
+    anchorY: 88,
   });
 
   return specs;
