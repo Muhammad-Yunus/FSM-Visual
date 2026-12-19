@@ -300,10 +300,22 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
   const isSameRowHorizontal =
     !isSelf &&
     tr?.kind !== 'entry' &&
-    Math.abs(targetX - sourceX) > 40 &&
+    Math.abs(targetX - sourceX) > 8 &&
     Math.abs(targetY - sourceY) < 28 &&
-    ((sourcePosition === Position.Right && targetPosition === Position.Left) ||
-      (sourcePosition === Position.Left && targetPosition === Position.Right));
+    ((sourcePosition === Position.Right && targetPosition === Position.Left && targetX >= sourceX) ||
+      (sourcePosition === Position.Left && targetPosition === Position.Right && sourceX >= targetX));
+
+  const isSameColVertical =
+    !isSelf &&
+    Math.abs(targetX - sourceX) < 12 &&
+    ((sourcePosition === Position.Bottom && targetPosition === Position.Top && targetY >= sourceY) ||
+      (sourcePosition === Position.Top && targetPosition === Position.Bottom && sourceY >= targetY));
+
+  const isMonotonicVerticalStep =
+    !isSelf &&
+    !isSameColVertical &&
+    ((sourcePosition === Position.Bottom && targetPosition === Position.Top && targetY > sourceY) ||
+      (sourcePosition === Position.Top && targetPosition === Position.Bottom && sourceY > targetY));
 
   const isCorridorDropLeft =
     !isSelf &&
@@ -384,6 +396,51 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
       labelX: midX,
       labelY: kind === 'fault' ? y + 16 : y - 16,
     };
+  } else if (isSameColVertical) {
+    // Razor-straight vertical wire (prevents getSmoothStepPath 180° foldback on close vertical nodes like Entry -> STATE_INIT)
+    const x = (sourceX + targetX) / 2;
+    const midY = (sourceY + targetY) / 2;
+    const angle = targetY >= sourceY ? 90 : -90;
+    edgePath = `M ${x} ${sourceY} L ${x} ${targetY}`;
+    fallbackMidX = x;
+    fallbackMidY = midY;
+    fallbackAngle = angle;
+    forcedMid = {
+      x,
+      y: midY,
+      angle,
+      labelX: tr?.kind === 'entry' ? x : x + 48,
+      labelY: midY,
+    };
+  } else if (isMonotonicVerticalStep) {
+    // Strictly monotonic orthogonal S-bend for vertical flows (never folds backward even when gap is tight)
+    const midY = (sourceY + targetY) / 2;
+    const dirX = targetX >= sourceX ? 1 : -1;
+    const dirY = targetY >= sourceY ? 1 : -1;
+    const r = Math.min(10, Math.abs(targetX - sourceX) / 2, Math.abs(targetY - sourceY) / 2);
+    edgePath = [
+      `M ${sourceX} ${sourceY}`,
+      `L ${sourceX} ${midY - dirY * r}`,
+      `Q ${sourceX} ${midY} ${sourceX + dirX * r} ${midY}`,
+      `L ${targetX - dirX * r} ${midY}`,
+      `Q ${targetX} ${midY} ${targetX} ${midY + dirY * r}`,
+      `L ${targetX} ${targetY}`,
+    ].join(' ');
+    const horizLen = Math.abs(targetX - sourceX) - 2 * r;
+    const midX = (sourceX + targetX) / 2;
+    const angle = dirX >= 0 ? 0 : 180;
+    fallbackMidX = midX;
+    fallbackMidY = midY;
+    fallbackAngle = horizLen >= 6 ? angle : dirY >= 0 ? 90 : -90;
+    if (horizLen >= 6) {
+      forcedMid = {
+        x: midX,
+        y: midY,
+        angle,
+        labelX: midX,
+        labelY: midY - 16,
+      };
+    }
   } else if (isCorridorDropLeft) {
     // Route cleanly through the open horizontal corridor between rows (above STATE_FAULT!)
     const corridorY = sourceY + 34;
@@ -411,6 +468,12 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
       labelY: corridorY - 16,
     };
   } else {
+    const primarySpan =
+      sourcePosition === Position.Top || sourcePosition === Position.Bottom
+        ? Math.abs(targetY - sourceY)
+        : Math.abs(targetX - sourceX);
+    const safeOffset = Math.min(18, Math.max(4, Math.floor(Math.max(8, primarySpan) / 2) - 2));
+    const safeRadius = Math.min(12, safeOffset);
     const [path, lx, ly] = getSmoothStepPath({
       sourceX,
       sourceY,
@@ -418,8 +481,8 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
       targetX,
       targetY,
       targetPosition,
-      borderRadius: 12,
-      offset: 18,
+      borderRadius: safeRadius,
+      offset: safeOffset,
     });
     edgePath = path;
     fallbackMidX = lx;

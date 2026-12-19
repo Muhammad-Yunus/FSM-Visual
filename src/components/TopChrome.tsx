@@ -11,15 +11,31 @@ import {
   Tooltip,
 } from '@fluentui/react-components';
 import {
+  AddSquare16Regular,
+  ArrowDownload16Regular,
+  ArrowSync16Regular,
+  ArrowUpload16Regular,
+  BookOpen16Regular,
+  Braces16Regular,
+  Broom16Regular,
   CheckmarkCircle16Regular,
   Code16Regular,
   Cube16Regular,
+  DeveloperBoard16Regular,
+  DocumentCode16Regular,
+  DocumentHeader16Regular,
   Flash16Regular,
   Grid16Regular,
   LayoutColumnTwo16Regular,
+  LayoutRowTwo16Regular,
+  Organization16Regular,
   Play16Regular,
+  PlugConnected16Regular,
   Save16Regular,
+  SerialPort16Regular,
+  ShieldCheckmark16Regular,
   Stop16Regular,
+  Wrench16Regular,
 } from '@fluentui/react-icons';
 import type { SerialPortInfo, WorkspaceViewMode } from '../types/fsm.ts';
 
@@ -42,6 +58,7 @@ interface TopChromeProps {
   onOpenStateMatrix: () => void;
   onVerify: () => void;
   onBuildAndFlash: (flashAfterBuild: boolean) => void;
+  onFlashOnly: () => void;
   onAutoLayout: () => void;
   onAddState: () => void;
   onExportBundle: (kind: 'ino' | 'cpp' | 'header' | 'json' | 'hex') => void;
@@ -70,6 +87,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
   onOpenStateMatrix,
   onVerify,
   onBuildAndFlash,
+  onFlashOnly,
   onAutoLayout,
   onAddState,
   onExportBundle,
@@ -192,11 +210,11 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onConnectWebSerial}>
+                <MenuItem icon={<PlugConnected16Regular />} onClick={onConnectWebSerial}>
                   Connect Teensy 4.1 via WebSerial (USB)
                 </MenuItem>
                 {availablePorts.map((p) => (
-                  <MenuItem key={p.address} onClick={() => onSelectPort(p.address)}>
+                  <MenuItem key={p.address} icon={<SerialPort16Regular />} onClick={() => onSelectPort(p.address)}>
                     {p.address} {p.boardName ? `(${p.boardName})` : ''}
                   </MenuItem>
                 ))}
@@ -228,13 +246,13 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onSaveProject}>Save Project (Ctrl+S)</MenuItem>
-                <MenuItem onClick={() => onExportBundle('ino')}>Export Main Sketch (.ino)</MenuItem>
-                <MenuItem onClick={() => onExportBundle('cpp')}>Export statechart_generated.cpp</MenuItem>
-                <MenuItem onClick={() => onExportBundle('header')}>Export pin_config.h</MenuItem>
-                <MenuItem onClick={() => onExportBundle('hex')}>Download Compiled Firmware (.hex)</MenuItem>
-                <MenuItem onClick={() => onExportBundle('json')}>Export FSM Project (.json)</MenuItem>
-                <MenuItem onClick={onResetProject}>Reset to sensory_pipeline.fsm</MenuItem>
+                <MenuItem icon={<Save16Regular />} onClick={onSaveProject}>Save Project (Ctrl+S)</MenuItem>
+                <MenuItem icon={<DocumentCode16Regular />} onClick={() => onExportBundle('ino')}>Export Main Sketch (.ino)</MenuItem>
+                <MenuItem icon={<Code16Regular />} onClick={() => onExportBundle('cpp')}>Export statechart_generated.cpp</MenuItem>
+                <MenuItem icon={<DocumentHeader16Regular />} onClick={() => onExportBundle('header')}>Export pin_config.h</MenuItem>
+                <MenuItem icon={<ArrowDownload16Regular />} onClick={() => onExportBundle('hex')}>Download Compiled Firmware (.hex)</MenuItem>
+                <MenuItem icon={<Braces16Regular />} onClick={() => onExportBundle('json')}>Export FSM Project (.json)</MenuItem>
+                <MenuItem icon={<ArrowSync16Regular />} onClick={onResetProject}>Reset to sensory_pipeline.fsm</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -247,8 +265,8 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onAddState}>Add Normal State</MenuItem>
-                <MenuItem onClick={onAutoLayout}>Auto-Layout Statechart</MenuItem>
+                <MenuItem icon={<AddSquare16Regular />} onClick={onAddState}>Add Normal State</MenuItem>
+                <MenuItem icon={<Organization16Regular />} onClick={onAutoLayout}>Auto-Layout Statechart</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -261,10 +279,10 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={() => onChangeViewMode('canvas')}>Canvas Only</MenuItem>
-                <MenuItem onClick={() => onChangeViewMode('split')}>Split View</MenuItem>
-                <MenuItem onClick={() => onChangeViewMode('code')}>Code Only</MenuItem>
-                <MenuItem onClick={onToggleBottomPanel}>Toggle Bottom Panel</MenuItem>
+                <MenuItem icon={<Cube16Regular />} onClick={() => onChangeViewMode('canvas')}>Canvas Only</MenuItem>
+                <MenuItem icon={<LayoutColumnTwo16Regular />} onClick={() => onChangeViewMode('split')}>Split View</MenuItem>
+                <MenuItem icon={<Code16Regular />} onClick={() => onChangeViewMode('code')}>Code Only</MenuItem>
+                <MenuItem icon={<LayoutRowTwo16Regular />} onClick={onToggleBottomPanel}>Toggle Bottom Panel</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -277,8 +295,8 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onOpenPinDiagnostics}>Teensy 4.1 (i.MX RT1062 @ 600 MHz)</MenuItem>
-                <MenuItem onClick={onConnectWebSerial}>Pair USB Port (WebSerial)</MenuItem>
+                <MenuItem icon={<DeveloperBoard16Regular />} onClick={onOpenPinDiagnostics}>Teensy 4.1 (i.MX RT1062 @ 600 MHz)</MenuItem>
+                <MenuItem icon={<PlugConnected16Regular />} onClick={onConnectWebSerial}>Pair USB Port (WebSerial)</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -291,10 +309,10 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onVerify}>Run DRC & Pin Validation</MenuItem>
-                <MenuItem onClick={onOpenStateMatrix}>Open State Transition Matrix</MenuItem>
-                <MenuItem onClick={onOpenPinDiagnostics}>Pin Diagnostics</MenuItem>
-                <MenuItem onClick={onClearLogs}>Clear Build & Serial Logs</MenuItem>
+                <MenuItem icon={<CheckmarkCircle16Regular />} onClick={onVerify}>Run DRC & Pin Validation</MenuItem>
+                <MenuItem icon={<Grid16Regular />} onClick={onOpenStateMatrix}>Open State Transition Matrix</MenuItem>
+                <MenuItem icon={<Wrench16Regular />} onClick={onOpenPinDiagnostics}>Pin Diagnostics</MenuItem>
+                <MenuItem icon={<Broom16Regular />} onClick={onClearLogs}>Clear Build & Serial Logs</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -307,8 +325,8 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
-                <MenuItem onClick={onOpenPinDiagnostics}>Teensy 4.1 3.3V Pin Safety Reference</MenuItem>
-                <MenuItem onClick={onOpenStateMatrix}>FSM Determinism & DRC Rules</MenuItem>
+                <MenuItem icon={<ShieldCheckmark16Regular />} onClick={onOpenPinDiagnostics}>Teensy 4.1 3.3V Pin Safety Reference</MenuItem>
+                <MenuItem icon={<BookOpen16Regular />} onClick={onOpenStateMatrix}>FSM Determinism & DRC Rules</MenuItem>
               </MenuList>
             </MenuPopover>
           </Menu>
@@ -345,7 +363,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
           >
             State Matrix
           </Button>
-          <Tooltip content="Run Graph DRC, Pin Validator, and C++17 Verification" relationship="label">
+          <Tooltip content="Static checks / validation" relationship="label">
             <Button
               size="small"
               appearance="subtle"
@@ -360,14 +378,14 @@ export const TopChrome: React.FC<TopChromeProps> = ({
           <Menu positioning="below-end">
             <MenuTrigger disableButtonEnhancement>
               {(triggerProps) => (
-                <MenuSplitGroup>
+                <MenuSplitGroup className="inline-flex items-stretch h-[26px] rounded-[4px] overflow-hidden bg-[#008272]">
                   <Button
                     size="small"
                     appearance="primary"
                     icon={<Flash16Regular />}
                     disabled={isBuilding || isFlashing}
                     onClick={() => onBuildAndFlash(true)}
-                    className="!h-[26px] !text-[12px] !font-semibold !rounded-l-[4px] !bg-[#008272] hover:!bg-[#006B5E] !text-white !border-0"
+                    className="!h-[26px] !text-[12px] !font-semibold !rounded-none !bg-[#008272] hover:!bg-[#006B5E] !text-white !border-0 !shadow-none !px-2.5 !m-0"
                   >
                     {isBuilding
                       ? 'Compiling...'
@@ -375,23 +393,27 @@ export const TopChrome: React.FC<TopChromeProps> = ({
                       ? 'Flashing...'
                       : 'Build & Flash'}
                   </Button>
+                  <span className="w-[1px] self-stretch bg-white/25 shrink-0 pointer-events-none" />
                   <MenuButton
                     {...triggerProps}
                     size="small"
                     appearance="primary"
                     aria-label="More build options"
-                    className="!h-[26px] !rounded-r-[4px] !bg-[#008272] hover:!bg-[#006B5E] !text-white !border-l !border-white/25"
+                    className="!h-[26px] !w-[24px] !min-w-[24px] !rounded-none !bg-[#008272] hover:!bg-[#006B5E] !text-white !border-0 !shadow-none !p-0 !m-0 !inline-flex !items-center !justify-center [&_.fui-MenuButton\_\_menuIcon]:!m-0 [&_.fui-MenuButton\_\_menuIcon]:!flex [&_.fui-MenuButton\_\_menuIcon]:!items-center [&_.fui-MenuButton\_\_menuIcon]:!justify-center"
                   />
                 </MenuSplitGroup>
               )}
             </MenuTrigger>
-            <MenuPopover>
+            <MenuPopover className="!min-w-[144px]">
               <MenuList>
-                <MenuItem onClick={() => onBuildAndFlash(true)}>
-                  Build &amp; Flash to Teensy 4.1 ({activePort || 'USB / WebSerial'})
+                <MenuItem icon={<Flash16Regular />} onClick={() => onBuildAndFlash(true)}>
+                  Build &amp; Flash
                 </MenuItem>
-                <MenuItem onClick={() => onBuildAndFlash(false)}>
-                  Compile Only (arduino-cli verify)
+                <MenuItem icon={<Wrench16Regular />} onClick={() => onBuildAndFlash(false)}>
+                  Build
+                </MenuItem>
+                <MenuItem icon={<ArrowUpload16Regular />} onClick={onFlashOnly}>
+                  Flash
                 </MenuItem>
               </MenuList>
             </MenuPopover>

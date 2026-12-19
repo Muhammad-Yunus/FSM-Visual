@@ -575,53 +575,26 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
               return idx >= 0 ? idx : 10;
             };
 
-            const relaxStack = (items: Array<{ pin: PinAssignment; anchorY: number; badgeY: number }>) => {
-              const sorted = [...items].sort((a, b) => a.anchorY - b.anchorY);
-              const MIN_GAP = 22;
-              const MIN_Y = 20;
-              const MAX_Y = CARD_H - 42;
-              for (let i = 1; i < sorted.length; i++) {
-                if (sorted[i].badgeY - sorted[i - 1].badgeY < MIN_GAP) {
-                  sorted[i].badgeY = sorted[i - 1].badgeY + MIN_GAP;
-                }
-              }
-              if (sorted.length > 0 && sorted[sorted.length - 1].badgeY > MAX_Y) {
-                sorted[sorted.length - 1].badgeY = MAX_Y;
-                for (let i = sorted.length - 2; i >= 0; i--) {
-                  if (sorted[i + 1].badgeY - sorted[i].badgeY < MIN_GAP) {
-                    sorted[i].badgeY = sorted[i + 1].badgeY - MIN_GAP;
-                  }
-                }
-              }
-              if (sorted.length > 0 && sorted[0].badgeY < MIN_Y) {
-                sorted[0].badgeY = MIN_Y;
-              }
-              return sorted;
-            };
-
-            const leftItems = relaxStack(
-              project.pins
-                .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'left')
-                .map((pin) => {
-                  const y = padY(getPinRow(pin, 'left'));
-                  return { pin, anchorY: y, badgeY: y };
-                })
-            );
-            const rightItems = relaxStack(
-              project.pins
-                .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'right')
-                .map((pin) => {
-                  const y = padY(getPinRow(pin, 'right'));
-                  return { pin, anchorY: y, badgeY: y };
-                })
-            );
+            const leftItems = project.pins
+              .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'left')
+              .map((pin) => ({
+                pin,
+                labelKey: pin.pinNumber.split('/')[0].trim(),
+                anchorY: padY(getPinRow(pin, 'left')),
+              }));
+            const rightItems = project.pins
+              .filter((p) => findPinSpec(p.pinNumber)?.boardSide === 'right')
+              .map((pin) => ({
+                pin,
+                labelKey: pin.pinNumber.split('/')[0].trim(),
+                anchorY: padY(getPinRow(pin, 'right')),
+              }));
             const bottomItems = project.pins.filter((p) => {
               const spec = findPinSpec(p.pinNumber);
               return !spec || spec.boardSide === 'bottom';
             });
 
-            const BADGE_W = 86;
-            const BADGE_PAD = 4;
+            const PIN_TEXT_CLASS = 'font-mono-code text-[6.5px] leading-none';
 
             return (
               <div
@@ -641,71 +614,73 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   className="absolute object-contain select-none pointer-events-none"
                 />
 
-                {/* Exact SVG leader lines + solder pad anchor dots */}
+                {/* Exact straight SVG leader lines from solder pad to boxed pin number */}
                 <svg
                   width={CARD_W}
                   height={CARD_H}
                   viewBox={`0 0 ${CARD_W} ${CARD_H}`}
                   className="absolute inset-0 pointer-events-none z-10"
                 >
-                  {leftItems.map(({ pin, anchorY, badgeY }) => {
+                  {leftItems.map(({ pin, anchorY }) => {
                     const tone = pinTone(pin.category);
-                    const badgeEdgeX = BADGE_PAD + BADGE_W;
-                    const midX = badgeEdgeX + 6;
+                    const boxEdgeX = BOARD_LEFT - 2;
                     return (
                       <g key={`ll-${pin.id}`}>
-                        <path
-                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${LEFT_PAD_X} ${anchorY}`}
-                          fill="none"
+                        <line
+                          x1={LEFT_PAD_X}
+                          y1={anchorY}
+                          x2={boxEdgeX}
+                          y2={anchorY}
                           stroke="#FFFFFF"
-                          strokeWidth={2.8}
-                          strokeLinejoin="round"
+                          strokeWidth={2.6}
                         />
-                        <path
-                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${LEFT_PAD_X} ${anchorY}`}
-                          fill="none"
+                        <line
+                          x1={LEFT_PAD_X}
+                          y1={anchorY}
+                          x2={boxEdgeX}
+                          y2={anchorY}
                           stroke={tone.line}
-                          strokeWidth={1.15}
-                          strokeLinejoin="round"
+                          strokeWidth={1.1}
                         />
                         <circle
                           cx={LEFT_PAD_X}
                           cy={anchorY}
-                          r={2.5}
+                          r={2.3}
                           fill={tone.line}
                           stroke="#FFFFFF"
-                          strokeWidth={0.9}
+                          strokeWidth={0.85}
                         />
                       </g>
                     );
                   })}
-                  {rightItems.map(({ pin, anchorY, badgeY }) => {
+                  {rightItems.map(({ pin, anchorY }) => {
                     const tone = pinTone(pin.category);
-                    const badgeEdgeX = CARD_W - BADGE_PAD - BADGE_W;
-                    const midX = badgeEdgeX - 6;
+                    const boxEdgeX = BOARD_RIGHT + 2;
                     return (
                       <g key={`rl-${pin.id}`}>
-                        <path
-                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${RIGHT_PAD_X} ${anchorY}`}
-                          fill="none"
+                        <line
+                          x1={RIGHT_PAD_X}
+                          y1={anchorY}
+                          x2={boxEdgeX}
+                          y2={anchorY}
                           stroke="#FFFFFF"
-                          strokeWidth={2.8}
-                          strokeLinejoin="round"
+                          strokeWidth={2.6}
                         />
-                        <path
-                          d={`M ${badgeEdgeX} ${badgeY} L ${midX} ${badgeY} L ${midX} ${anchorY} L ${RIGHT_PAD_X} ${anchorY}`}
-                          fill="none"
+                        <line
+                          x1={RIGHT_PAD_X}
+                          y1={anchorY}
+                          x2={boxEdgeX}
+                          y2={anchorY}
                           stroke={tone.line}
-                          strokeWidth={1.15}
-                          strokeLinejoin="round"
+                          strokeWidth={1.1}
                         />
                         <circle
                           cx={RIGHT_PAD_X}
                           cy={anchorY}
-                          r={2.5}
+                          r={2.3}
                           fill={tone.line}
                           stroke="#FFFFFF"
-                          strokeWidth={0.9}
+                          strokeWidth={0.85}
                         />
                       </g>
                     );
@@ -716,37 +691,35 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         x1={CARD_W / 2}
                         y1={BOARD_TOP + BOARD_H - 22}
                         x2={CARD_W / 2}
-                        y2={CARD_H - 23}
+                        y2={CARD_H - 22}
                         stroke="#FFFFFF"
-                        strokeWidth={2.8}
+                        strokeWidth={2.6}
                       />
                       <line
                         x1={CARD_W / 2}
                         y1={BOARD_TOP + BOARD_H - 22}
                         x2={CARD_W / 2}
-                        y2={CARD_H - 23}
+                        y2={CARD_H - 22}
                         stroke="#008272"
-                        strokeWidth={1.15}
+                        strokeWidth={1.1}
                       />
                       <circle
                         cx={CARD_W / 2}
                         cy={BOARD_TOP + BOARD_H - 22}
-                        r={2.5}
+                        r={2.3}
                         fill="#008272"
                         stroke="#FFFFFF"
-                        strokeWidth={0.9}
+                        strokeWidth={0.85}
                       />
                     </g>
                   )}
                 </svg>
 
-                {/* Left/Right compact pin number ruler (active pin pops as crisp mini chip) */}
+                {/* Left/Right pin number ruler (inactive pins plain, active pins rendered inline below) */}
                 {LEFT_LABELS.map((lbl, idx) => {
+                  const matched = leftItems.find((it) => it.labelKey === lbl);
+                  if (matched) return null;
                   const y = padY(idx);
-                  const matched = leftItems.find(
-                    (it) => it.pin.pinNumber.split('/')[0].trim() === lbl
-                  );
-                  const tone = matched ? pinTone(matched.pin.category) : null;
                   return (
                     <span
                       key={`l-lbl-${idx}`}
@@ -754,26 +727,17 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         top: `${y}px`,
                         left: `${BOARD_LEFT - 2}px`,
                         transform: 'translate(-100%, -50%)',
-                        ...(tone
-                          ? { backgroundColor: tone.bg, color: tone.text, borderColor: tone.border }
-                          : {}),
                       }}
-                      className={`absolute z-20 font-mono-code text-[6px] leading-none pointer-events-none ${
-                        matched
-                          ? 'px-[2px] py-[0.5px] rounded-[2px] border font-bold'
-                          : 'text-[#8A8886]'
-                      }`}
+                      className={`absolute z-20 ${PIN_TEXT_CLASS} text-[#8A8886] min-w-[14px] text-center pointer-events-none`}
                     >
                       {lbl}
                     </span>
                   );
                 })}
                 {RIGHT_LABELS.map((lbl, idx) => {
+                  const matched = rightItems.find((it) => it.labelKey === lbl);
+                  if (matched) return null;
                   const y = padY(idx);
-                  const matched = rightItems.find(
-                    (it) => it.pin.pinNumber.split('/')[0].trim() === lbl
-                  );
-                  const tone = matched ? pinTone(matched.pin.category) : null;
                   return (
                     <span
                       key={`r-lbl-${idx}`}
@@ -781,23 +745,16 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                         top: `${y}px`,
                         left: `${BOARD_RIGHT + 2}px`,
                         transform: 'translateY(-50%)',
-                        ...(tone
-                          ? { backgroundColor: tone.bg, color: tone.text, borderColor: tone.border }
-                          : {}),
                       }}
-                      className={`absolute z-20 font-mono-code text-[6px] leading-none pointer-events-none ${
-                        matched
-                          ? 'px-[2px] py-[0.5px] rounded-[2px] border font-bold'
-                          : 'text-[#8A8886]'
-                      }`}
+                      className={`absolute z-20 ${PIN_TEXT_CLASS} text-[#8A8886] min-w-[14px] text-center pointer-events-none`}
                     >
                       {lbl}
                     </span>
                   );
                 })}
 
-                {/* Left side callout badges (pin name only) */}
-                {leftItems.map(({ pin, badgeY }) => {
+                {/* Left side active pins: plain label — straight line — [boxed pin number] */}
+                {leftItems.map(({ pin, labelKey, anchorY }) => {
                   const isSel = selectedPinId === pin.id;
                   const tone = pinTone(pin.category);
                   return (
@@ -807,25 +764,42 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                       onClick={() => setSelectedPinId(pin.id)}
                       style={{
-                        top: `${badgeY}px`,
-                        left: `${BADGE_PAD}px`,
-                        width: `${BADGE_W}px`,
+                        top: `${anchorY}px`,
+                        right: `${CARD_W - (BOARD_LEFT - 2)}px`,
                         transform: 'translateY(-50%)',
-                        borderColor: tone.border,
-                        backgroundColor: tone.bg,
-                        color: tone.text,
                       }}
-                      className={`absolute z-20 text-left px-1.5 py-[2px] rounded-[4px] border text-[8.5px] font-mono-code font-semibold leading-tight truncate shadow-2xs cursor-pointer ${
-                        isSel ? 'ring-2 ring-[#008272]' : ''
-                      }`}
+                      className="absolute z-20 flex items-center cursor-pointer group"
                     >
-                      {pin.name}
+                      <span
+                        style={{ color: tone.text }}
+                        className={`${PIN_TEXT_CLASS} font-bold whitespace-nowrap mr-[4px] ${
+                          isSel ? 'underline underline-offset-2' : 'group-hover:underline'
+                        }`}
+                      >
+                        {pin.name}
+                      </span>
+                      <span
+                        style={{ backgroundColor: tone.line }}
+                        className="h-[1px] w-[18px] shrink-0"
+                      />
+                      <span
+                        style={{
+                          backgroundColor: tone.bg,
+                          color: tone.text,
+                          borderColor: tone.border,
+                        }}
+                        className={`${PIN_TEXT_CLASS} min-w-[14px] px-[2px] py-[0.5px] rounded-[2px] border font-bold text-center shrink-0 ${
+                          isSel ? 'ring-1 ring-[#008272]' : ''
+                        }`}
+                      >
+                        {labelKey}
+                      </span>
                     </button>
                   );
                 })}
 
-                {/* Right side callout badges (pin name only) */}
-                {rightItems.map(({ pin, badgeY }) => {
+                {/* Right side active pins: [boxed pin number] — straight line — plain label */}
+                {rightItems.map(({ pin, labelKey, anchorY }) => {
                   const isSel = selectedPinId === pin.id;
                   const tone = pinTone(pin.category);
                   return (
@@ -835,26 +809,43 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                       onClick={() => setSelectedPinId(pin.id)}
                       style={{
-                        top: `${badgeY}px`,
-                        right: `${BADGE_PAD}px`,
-                        width: `${BADGE_W}px`,
+                        top: `${anchorY}px`,
+                        left: `${BOARD_RIGHT + 2}px`,
                         transform: 'translateY(-50%)',
-                        borderColor: tone.border,
-                        backgroundColor: tone.bg,
-                        color: tone.text,
                       }}
-                      className={`absolute z-20 text-right px-1.5 py-[2px] rounded-[4px] border text-[8.5px] font-mono-code font-semibold leading-tight truncate shadow-2xs cursor-pointer ${
-                        isSel ? 'ring-2 ring-[#008272]' : ''
-                      }`}
+                      className="absolute z-20 flex items-center cursor-pointer group"
                     >
-                      {pin.name}
+                      <span
+                        style={{
+                          backgroundColor: tone.bg,
+                          color: tone.text,
+                          borderColor: tone.border,
+                        }}
+                        className={`${PIN_TEXT_CLASS} min-w-[14px] px-[2px] py-[0.5px] rounded-[2px] border font-bold text-center shrink-0 ${
+                          isSel ? 'ring-1 ring-[#008272]' : ''
+                        }`}
+                      >
+                        {labelKey}
+                      </span>
+                      <span
+                        style={{ backgroundColor: tone.line }}
+                        className="h-[1px] w-[18px] shrink-0"
+                      />
+                      <span
+                        style={{ color: tone.text }}
+                        className={`${PIN_TEXT_CLASS} font-bold whitespace-nowrap ml-[4px] ${
+                          isSel ? 'underline underline-offset-2' : 'group-hover:underline'
+                        }`}
+                      >
+                        {pin.name}
+                      </span>
                     </button>
                   );
                 })}
 
-                {/* Bottom SDIO badge (pin name only) */}
+                {/* Bottom SDIO plain label */}
                 {bottomItems.length > 0 && (
-                  <div className="absolute bottom-1.5 left-0 right-0 z-20 flex items-center justify-center gap-1">
+                  <div className="absolute bottom-[11px] left-0 right-0 z-20 flex items-center justify-center gap-2">
                     {bottomItems.map((pin) => {
                       const isSel = selectedPinId === pin.id;
                       return (
@@ -863,8 +854,8 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                           type="button"
                           title={`${pin.pinLabel} • ${pin.name} (${pin.stateName}) — ${pin.mode}`}
                           onClick={() => setSelectedPinId(pin.id)}
-                          className={`px-2 py-[2px] rounded-[4px] border border-[#008272] bg-[#E6F4F1] text-[#008272] text-[8.5px] font-mono-code font-semibold leading-tight shadow-2xs cursor-pointer ${
-                            isSel ? 'ring-2 ring-[#008272]' : ''
+                          className={`${PIN_TEXT_CLASS} font-bold text-[#008272] whitespace-nowrap cursor-pointer ${
+                            isSel ? 'underline underline-offset-2' : 'hover:underline'
                           }`}
                         >
                           {pin.name}

@@ -716,6 +716,42 @@ export default function App() {
     [problems, project, activePort, appendBuildLog]
   );
 
+  const handleFlashOnly = useCallback(async () => {
+    setBottomVisible(true);
+    setBottomTab('build');
+    if (!activePort || activePort === 'WebSerial') {
+      appendBuildLog(
+        '[Flash] No server-attached Teensy USB port detected. Use "File -> Download Compiled Firmware (.hex)" for Teensy Loader or attach USB Teensy 4.1.',
+        'warn'
+      );
+      return;
+    }
+    setIsFlashing(true);
+    try {
+      const flashRes = await fetch('/api/flash', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ port: activePort }),
+      });
+      if (flashRes.ok) {
+        appendBuildLog(`[Flash] Teensy 4.1 programmed on ${activePort}.`, 'success');
+      } else {
+        const errBody = (await flashRes.json().catch(() => ({}))) as { error?: string };
+        appendBuildLog(
+          `[Flash] ${errBody.error ?? 'Upload failed — check Teensy 4.1 bootloader/USB cable.'}`,
+          'error'
+        );
+      }
+    } catch (err) {
+      appendBuildLog(
+        `[Flash] Request error: ${err instanceof Error ? err.message : 'network error'}`,
+        'error'
+      );
+    } finally {
+      setIsFlashing(false);
+    }
+  }, [activePort, appendBuildLog]);
+
   const handleConnectWebSerial = useCallback(async () => {
     const nav = navigator as Navigator & {
       serial?: {
@@ -903,6 +939,7 @@ export default function App() {
         onOpenStateMatrix={() => setMatrixOpen(true)}
         onVerify={handleVerify}
         onBuildAndFlash={handleBuildAndFlash}
+        onFlashOnly={handleFlashOnly}
         onAutoLayout={handleAutoLayout}
         onAddState={() => addStateNode('normal')}
         onExportBundle={handleExportBundle}
