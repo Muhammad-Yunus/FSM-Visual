@@ -447,15 +447,18 @@ function Test-FsmServerReady {
 }
 
 function Write-FailureDiagnostics {
-    param([System.Exception]$Exception)
+    param(
+        [System.Exception]$Exception,
+        [string]$ScriptStackTrace = ''
+    )
     Write-Log -Level ERROR -Scope 'DIAG' -Message '========== INSTALLATION / LAUNCH FAILURE DIAGNOSTICS =========='
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Failed step    : $CurrentStep"
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Exception type : $($Exception.GetType().FullName)"
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Message        : $($Exception.Message)"
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Run ID         : $RunId"
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Log file       : $LogFile"
-    if ($Exception.ScriptStackTrace) {
-        Write-LogFileLine -Line "    [stack] $($Exception.ScriptStackTrace)"
+    if ($ScriptStackTrace) {
+        Write-LogFileLine -Line "    [stack] $ScriptStackTrace"
     }
     $pathHits = @($env:Path -split ';' | Where-Object { $_ -match 'node|npm|arduino|teensy' })
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Relevant PATH  : $($pathHits -join ' | ')"
@@ -968,7 +971,8 @@ try {
     }
 } catch {
     $ExitCode = 1
-    Write-FailureDiagnostics -Exception $_.Exception
+    $stack = if ($_.PSObject.Properties['ScriptStackTrace']) { [string]$_.ScriptStackTrace } else { '' }
+    Write-FailureDiagnostics -Exception $_.Exception -ScriptStackTrace $stack
 } finally {
     if ($null -ne $script:ServerProcess -and -not $script:ServerProcess.HasExited) {
         Write-Log -Level INFO -Scope 'CLEANUP' -Message "Stopping FSM Visual server (PID $($script:ServerProcess.Id))..."
