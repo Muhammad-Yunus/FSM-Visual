@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckmarkCircle16Filled,
+  ChevronDown16Regular,
+  ChevronUp16Regular,
   Delete16Regular,
+  Dismiss16Regular,
   ErrorCircle16Filled,
   Pause16Regular,
   Play16Regular,
@@ -32,6 +35,7 @@ interface BottomDockPanelProps {
   onQuickInject: (eventExpr: string) => void;
   onSendSerialCommand: (cmd: string, lineEnding: string) => void;
   onSelectProblemTarget: (problem: DrcProblem) => void;
+  onCollapse: () => void;
 }
 
 export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
@@ -49,33 +53,82 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
   onQuickInject,
   onSendSerialCommand,
   onSelectProblemTarget,
+  onCollapse,
 }) => {
   const [autoScroll, setAutoScroll] = useState(true);
   const [paused, setPaused] = useState(false);
   const [serialInput, setSerialInput] = useState('');
   const [lineEnding, setLineEnding] = useState('NL & CR');
+  const [isResizing, setIsResizing] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const logViewportRef = useRef<HTMLDivElement>(null);
   const dragStartY = useRef<number | null>(null);
   const dragStartHeight = useRef<number>(height);
+  const lastNormalHeightRef = useRef<number>(height);
 
   useEffect(() => {
     if (!autoScroll || paused || !logViewportRef.current) return;
     logViewportRef.current.scrollTop = logViewportRef.current.scrollHeight;
   }, [buildLogs, serialLogs, activeTab, autoScroll, paused]);
 
+  const getMaxHeight = () => Math.max(240, window.innerHeight - 160);
+  const getMaximizedHeight = () =>
+    Math.max(260, Math.min(getMaxHeight(), Math.floor((window.innerHeight - 104) * 0.72)));
+
+  const handleToggleMaximize = () => {
+    if (isMaximized) {
+      setIsMaximized(false);
+      onHeightChange(Math.max(130, Math.min(getMaxHeight(), lastNormalHeightRef.current || 196)));
+    } else {
+      lastNormalHeightRef.current = height;
+      setIsMaximized(true);
+      onHeightChange(getMaximizedHeight());
+    }
+  };
+
   const handleMouseDownResize = (e: React.MouseEvent) => {
+    e.preventDefault();
     dragStartY.current = e.clientY;
     dragStartHeight.current = height;
+    setIsResizing(true);
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'ns-resize';
+
+    let rafId: number | null = null;
+    let latestHeight = height;
 
     const handleMove = (ev: MouseEvent) => {
       if (dragStartY.current === null) return;
       const delta = dragStartY.current - ev.clientY;
-      const clamped = Math.max(130, Math.min(420, dragStartHeight.current + delta));
-      onHeightChange(clamped);
+      const maxH = getMaxHeight();
+      latestHeight = Math.max(130, Math.min(maxH, dragStartHeight.current + delta));
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (isMaximized && latestHeight < getMaximizedHeight() - 24) {
+          setIsMaximized(false);
+        }
+        onHeightChange(latestHeight);
+      });
     };
 
     const handleUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      onHeightChange(latestHeight);
+      if (!isMaximized || latestHeight < getMaximizedHeight() - 24) {
+        lastNormalHeightRef.current = latestHeight;
+        setIsMaximized(false);
+      }
       dragStartY.current = null;
+      setIsResizing(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
@@ -101,10 +154,14 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
       {/* Resize Handle */}
       <div
         onMouseDown={handleMouseDownResize}
+        onDoubleClick={handleToggleMaximize}
         role="separator"
         aria-orientation="horizontal"
-        title="Drag to resize panel"
-        className="h-[4px] w-full cursor-ns-resize bg-transparent hover:bg-[#008272]/35 transition-colors"
+        aria-label="Resize bottom panel"
+        title="Drag up/down to resize panel (double-click to maximize/restore)"
+        className={`h-[4px] w-full cursor-ns-resize transition-colors shrink-0 ${
+          isResizing ? 'bg-[#008272]' : 'bg-transparent hover:bg-[#008272]/45'
+        }`}
       />
 
       {/* Tab Bar + Right Controls */}
@@ -192,6 +249,29 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
             {paused ? <Play16Regular /> : <Pause16Regular />}
             <span>{paused ? 'Resume' : 'Pause'}</span>
           </button>
+
+          <div className="h-[14px] w-[1px] bg-[#E1DFDD]" aria-hidden="true" />
+
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={handleToggleMaximize}
+              title={isMaximized ? 'Restore Panel Size' : 'Maximize Panel Size'}
+              aria-label={isMaximized ? 'Restore Panel Size' : 'Maximize Panel Size'}
+              className="w-[24px] h-[24px] inline-flex items-center justify-center rounded-[4px] text-[#424242] hover:bg-[#EAEAEA] hover:text-[#242424] cursor-pointer"
+            >
+              {isMaximized ? <ChevronDown16Regular /> : <ChevronUp16Regular />}
+            </button>
+            <button
+              type="button"
+              onClick={onCollapse}
+              title="Close Panel (Ctrl+J)"
+              aria-label="Close Panel"
+              className="w-[24px] h-[24px] inline-flex items-center justify-center rounded-[4px] text-[#424242] hover:bg-[#EAEAEA] hover:text-[#242424] cursor-pointer"
+            >
+              <Dismiss16Regular />
+            </button>
+          </div>
         </div>
       </div>
 

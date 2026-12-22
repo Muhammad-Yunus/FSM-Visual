@@ -62,6 +62,16 @@ body > .fui-FluentProvider > * {
   pointer-events: auto;
 }
 
+/* Prevent tooltips rendered inside the zero-width portal host from collapsing word-by-word */
+body > .fui-FluentProvider .fui-Tooltip__content,
+.fui-Tooltip__content {
+  width: max-content !important;
+  max-width: min(340px, 90vw) !important;
+  white-space: normal !important;
+  word-break: normal !important;
+  overflow-wrap: break-word !important;
+}
+
 .font-mono-code {
   font-family: var(--fsm-font-mono);
   font-variant-numeric: tabular-nums;

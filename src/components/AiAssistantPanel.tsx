@@ -121,6 +121,18 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const [image, setImage] = useState<AiImageState | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('fsm_visual_ai_width_v1'));
+      if (Number.isFinite(saved) && saved >= 320 && saved <= 900) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 440;
+  });
+  const dragStartX = useRef<number | null>(null);
+  const dragStartWidth = useRef<number>(440);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [messages, setMessages] = useState<AiMessage[]>([
     {
@@ -353,9 +365,59 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const drcErrCount = currentDrc.filter((p) => p.severity === 'error').length;
   const drcWarnCount = currentDrc.filter((p) => p.severity === 'warning').length;
 
+  const handleMouseDownResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragStartX.current = e.clientX;
+    dragStartWidth.current = panelWidth;
+    setIsResizing(true);
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    let rafId: number | null = null;
+    let latestWidth = panelWidth;
+
+    const handleMove = (ev: MouseEvent) => {
+      if (dragStartX.current === null) return;
+      const delta = dragStartX.current - ev.clientX;
+      const maxWidth = Math.max(440, Math.min(920, Math.floor(window.innerWidth * 0.85)));
+      latestWidth = Math.max(320, Math.min(maxWidth, dragStartWidth.current + delta));
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        setPanelWidth(latestWidth);
+      });
+    };
+
+    const handleUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      setPanelWidth(latestWidth);
+      dragStartX.current = null;
+      setIsResizing(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      try {
+        localStorage.setItem('fsm_visual_ai_width_v1', String(latestWidth));
+      } catch {
+        // ignore storage errors
+      }
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+  };
+
   return (
     <aside
-      className="fixed top-[80px] right-0 bottom-0 w-[440px] max-w-[96vw] z-40 flex flex-col bg-white border-l border-[#D1D1D1] shadow-xl"
+      className="fixed top-[80px] right-0 bottom-0 max-w-[96vw] z-40 flex flex-col bg-white border-l border-[#D1D1D1] shadow-xl"
+      style={{ width: panelWidth }}
       aria-label="AI FSM Assistant"
       onDragOver={(e) => {
         e.preventDefault();
@@ -366,6 +428,29 @@ export const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       }}
       onDrop={handleDrop}
     >
+      {/* Left-edge drag-to-resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize AI Assistant panel"
+        title="Drag left/right to resize panel (double-click to reset)"
+        onMouseDown={handleMouseDownResize}
+        onDoubleClick={() => {
+          setPanelWidth(440);
+          try {
+            localStorage.setItem('fsm_visual_ai_width_v1', '440');
+          } catch {
+            // ignore storage errors
+          }
+        }}
+        className="group absolute -left-[4px] top-0 bottom-0 w-[8px] z-50 cursor-col-resize flex items-center justify-center"
+      >
+        <div
+          className={`w-[2px] h-full transition-colors ${
+            isResizing ? 'bg-[#008272]' : 'bg-transparent group-hover:bg-[#008272]/60'
+          }`}
+        />
+      </div>
       {/* Header */}
       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#F5F5F5] border-b border-[#E1DFDD] shrink-0">
         <div className="flex items-center gap-2 min-w-0">

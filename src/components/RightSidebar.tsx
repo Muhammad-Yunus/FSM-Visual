@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Button,
   Dialog,
@@ -32,6 +32,8 @@ import { FsmConfigPanel } from './FsmConfigPanel.tsx';
 import { MiniCodeCard } from './MiniCodeCard.tsx';
 
 interface RightSidebarProps {
+  width: number;
+  onWidthChange: (nextWidth: number) => void;
   activeTab: RightSidebarTab;
   onTabChange: (tab: RightSidebarTab) => void;
   project: FsmProject;
@@ -51,6 +53,8 @@ interface RightSidebarProps {
 }
 
 export const RightSidebar: React.FC<RightSidebarProps> = ({
+  width,
+  onWidthChange,
   activeTab,
   onTabChange,
   project,
@@ -70,6 +74,9 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 }) => {
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
   const [addPinOpen, setAddPinOpen] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
+  const dragStartX = useRef<number | null>(null);
+  const dragStartWidth = useRef<number>(width);
   const [newPinNumber, setNewPinNumber] = useState('15/A1');
   const [newPinName, setNewPinName] = useState('AUX_ADC');
   const [newPinFunc, setNewPinFunc] = useState('Secondary Sensor');
@@ -154,11 +161,71 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
     setAddPinOpen(false);
   };
 
+  const handleMouseDownResize = (e: React.MouseEvent) => {
+    e.preventDefault();
+    dragStartX.current = e.clientX;
+    dragStartWidth.current = width;
+    setIsResizing(true);
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    let rafId: number | null = null;
+    let latestWidth = width;
+
+    const handleMove = (ev: MouseEvent) => {
+      if (dragStartX.current === null) return;
+      const delta = dragStartX.current - ev.clientX; // dragging left increases width
+      const maxWidth = Math.max(360, Math.min(820, Math.floor(window.innerWidth * 0.6)));
+      latestWidth = Math.max(260, Math.min(maxWidth, dragStartWidth.current + delta));
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        onWidthChange(latestWidth);
+      });
+    };
+
+    const handleUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      onWidthChange(latestWidth);
+      dragStartX.current = null;
+      setIsResizing(false);
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('mousemove', handleMove);
+      window.removeEventListener('mouseup', handleUp);
+    };
+
+    window.addEventListener('mousemove', handleMove);
+    window.addEventListener('mouseup', handleUp);
+  };
+
   return (
     <aside
-      className="w-[320px] shrink-0 h-full flex flex-col border-l select-none"
-      style={{ backgroundColor: '#FAFAFA', borderColor: '#E1DFDD' }}
+      className="relative shrink-0 h-full flex flex-col border-l select-none"
+      style={{ width, backgroundColor: '#FAFAFA', borderColor: '#E1DFDD' }}
     >
+      {/* Left-edge drag-to-resize handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize Inspector panel"
+        title="Drag left/right to resize panel (double-click to reset)"
+        onMouseDown={handleMouseDownResize}
+        onDoubleClick={() => onWidthChange(320)}
+        className={`group absolute -left-[4px] top-0 bottom-0 w-[8px] z-30 cursor-col-resize flex items-center justify-center`}
+      >
+        <div
+          className={`w-[2px] h-full transition-colors ${
+            isResizing ? 'bg-[#008272]' : 'bg-transparent group-hover:bg-[#008272]/60'
+          }`}
+        />
+      </div>
       {/* Panel Title + Mutually Exclusive Fluent 2 Tabs */}
       <div className="px-3 pt-2.5 border-b border-[#E1DFDD] bg-[#FAFAFA] shrink-0">
         <h2 className="text-[13.5px] font-semibold text-[#242424] mb-2">

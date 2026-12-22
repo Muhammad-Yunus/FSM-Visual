@@ -4,6 +4,12 @@ import {
   createLightTheme,
   FluentProvider,
 } from '@fluentui/react-components';
+import {
+  ChevronDown16Regular,
+  ChevronUp16Regular,
+  ErrorCircle16Filled,
+  Warning16Filled,
+} from '@fluentui/react-icons';
 import { DEFAULT_SENSORY_PIPELINE_PROJECT } from './data/teensy41Pins.ts';
 import { computeSmartAutoLayout } from './engine/autoLayout.ts';
 import { computeMemoryMetrics, generateTeensyCode } from './engine/codegen.ts';
@@ -122,8 +128,25 @@ export default function App() {
   const [project, setProject] = useState<FsmProject>(loadInitialProject);
   const [viewMode, setViewMode] = useState<WorkspaceViewMode>('split');
   const [rightTab, setRightTab] = useState<RightSidebarTab>('inspector');
+  const [rightPanelWidth, setRightPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('fsm_visual_right_width_v1'));
+      if (Number.isFinite(saved) && saved >= 260 && saved <= 820) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 320;
+  });
   const [bottomTab, setBottomTab] = useState<BottomPanelTab>('build');
-  const [bottomHeight, setBottomHeight] = useState<number>(196);
+  const [bottomHeight, setBottomHeight] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('fsm_visual_bottom_height_v1'));
+      if (Number.isFinite(saved) && saved >= 130 && saved <= 700) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 196;
+  });
   const [bottomVisible, setBottomVisible] = useState<boolean>(true);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(true);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>('state_acquire');
@@ -217,6 +240,29 @@ export default function App() {
   useEffect(() => {
     setCompiledMetrics(null);
   }, [project]);
+
+  // Debounce panel dimension persistence to avoid synchronous localStorage writes during drag
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem('fsm_visual_right_width_v1', String(rightPanelWidth));
+      } catch {
+        // ignore storage errors
+      }
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [rightPanelWidth]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        localStorage.setItem('fsm_visual_bottom_height_v1', String(bottomHeight));
+      } catch {
+        // ignore storage errors
+      }
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [bottomHeight]);
 
   const selectedNode = useMemo(
     () => project.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -918,6 +964,11 @@ export default function App() {
         }
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setBottomVisible((v) => !v);
+        return;
+      }
       if (inEditable) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -1482,11 +1533,14 @@ export default function App() {
               }}
               onSendSerialCommand={sendRawToSerial}
               onSelectProblemTarget={handleSelectProblemTarget}
+              onCollapse={() => setBottomVisible(false)}
             />
           )}
         </div>
 
         <RightSidebar
+          width={rightPanelWidth}
+          onWidthChange={setRightPanelWidth}
           activeTab={rightTab}
           onTabChange={setRightTab}
           project={project}
@@ -1553,6 +1607,53 @@ export default function App() {
           <span>Grid 16px</span>
           <span>•</span>
           <span>Teensyduino 1.62</span>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 ml-2">
+          <button
+            type="button"
+            onClick={() => {
+              setBottomVisible(true);
+              setBottomTab('problems');
+            }}
+            title="Open Problems Panel"
+            className="h-[18px] px-1.5 inline-flex items-center gap-1 rounded-[3px] hover:bg-[#E5E5E5] cursor-pointer text-[#424242]"
+          >
+            <ErrorCircle16Filled
+              className={`w-[12px] h-[12px] ${
+                problems.some((p) => p.severity === 'error')
+                  ? 'text-[#D13438]'
+                  : 'text-[#8A8886]'
+              }`}
+            />
+            <span>{problems.filter((p) => p.severity === 'error').length}</span>
+            <Warning16Filled
+              className={`w-[12px] h-[12px] ml-0.5 ${
+                problems.some((p) => p.severity === 'warning')
+                  ? 'text-[#C87D0A]'
+                  : 'text-[#8A8886]'
+              }`}
+            />
+            <span>{problems.filter((p) => p.severity === 'warning').length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setBottomVisible((v) => !v)}
+            title={bottomVisible ? 'Hide Bottom Panel (Ctrl+J)' : 'Show Bottom Panel (Ctrl+J)'}
+            className={`h-[18px] px-1.5 inline-flex items-center gap-1 rounded-[3px] cursor-pointer whitespace-nowrap ${
+              bottomVisible
+                ? 'bg-[#E6F4F1] text-[#008272] hover:bg-[#D5ECE7]'
+                : 'text-[#424242] hover:bg-[#E5E5E5]'
+            }`}
+          >
+            {bottomVisible ? (
+              <ChevronDown16Regular className="w-[12px] h-[12px]" />
+            ) : (
+              <ChevronUp16Regular className="w-[12px] h-[12px]" />
+            )}
+            <span className="font-medium">{bottomVisible ? 'Panel' : 'Show Panel'}</span>
+          </button>
         </div>
       </footer>
 
