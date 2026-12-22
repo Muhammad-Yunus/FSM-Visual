@@ -25,6 +25,7 @@ import {
   saveVersionHistory,
   validateImportedProject,
 } from './engine/versionHistory.ts';
+import { AiAssistantPanel } from './components/AiAssistantPanel.tsx';
 import { BottomDockPanel } from './components/BottomDockPanel.tsx';
 import { CodeEditorPanel } from './components/CodeEditorPanel.tsx';
 import { LeftSidebar, type PaletteItem } from './components/LeftSidebar.tsx';
@@ -164,6 +165,7 @@ export default function App() {
   const [versions, setVersions] = useState<FsmVersionEntry[]>(loadVersionHistory);
   const versionsRef = useRef<FsmVersionEntry[]>(versions);
   const [versionsOpen, setVersionsOpen] = useState<boolean>(false);
+  const [aiOpen, setAiOpen] = useState<boolean>(false);
   const [versionStatus, setVersionStatus] = useState<{
     tone: 'success' | 'error' | 'info';
     text: string;
@@ -674,6 +676,62 @@ export default function App() {
       return ok;
     },
     [project, mutateVersions, appendBuildLog]
+  );
+
+  const handleSaveProjectAsVersion = useCallback(
+    (targetProject: FsmProject, label: string, note?: string): boolean => {
+      const entry = createVersionEntry(targetProject, label, 'manual', note);
+      const ok = mutateVersions((prev) => [entry, ...prev]);
+      if (ok) {
+        const msg = `Saved AI proposal as version "${entry.label}".`;
+        setVersionStatus({ tone: 'success', text: msg });
+        appendBuildLog(`[Versions] ${msg}`, 'success');
+      }
+      return ok;
+    },
+    [mutateVersions, appendBuildLog]
+  );
+
+  const handleApplyAiProject = useCallback(
+    (nextProject: FsmProject, reasonLabel: string) => {
+      const validated = validateImportedProject(nextProject);
+      if (!validated.ok) {
+        appendBuildLog(`[AI] Gagal menerapkan FSM: ${validated.error}`, 'error');
+        return;
+      }
+      const nextProj = validated.project;
+      if (!projectsAreEqual(project, nextProj)) {
+        const backup = createVersionEntry(
+          project,
+          `Before ${reasonLabel}`,
+          'auto-backup'
+        );
+        mutateVersions((prev) => [backup, ...prev]);
+      }
+
+      commitProject(() => nextProj);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProj));
+      } catch (err) {
+        console.warn('[AI] Could not persist applied FSM to localStorage:', err);
+        appendBuildLog(
+          '[AI] Peringatan: FSM diterapkan di memori, namun localStorage penuh.',
+          'warn'
+        );
+      }
+
+      const firstNode =
+        nextProj.nodes.find((n) => n.type !== 'entry') ?? nextProj.nodes[0];
+      setSelectedNodeId(firstNode?.id ?? null);
+      setSelectedTransitionId(null);
+      setSimCtx(null);
+      setIsSimulating(false);
+      appendBuildLog(
+        `[AI] Applied "${nextProj.name}" (${nextProj.nodes.filter((n) => n.type !== 'entry').length} states, ${nextProj.transitions.length} trans). Auto-backup tersimpan di Version History (Ctrl+Z untuk undo).`,
+        'success'
+      );
+    },
+    [project, mutateVersions, commitProject, appendBuildLog]
   );
 
   const handleLoadVersion = useCallback(
@@ -1263,6 +1321,15 @@ export default function App() {
           setVersionStatus(null);
           setVersionsOpen(true);
         }}
+        onQuickSaveVersion={() => {
+          setVersionStatus({
+            tone: 'info',
+            text: 'Ketik label versi di bawah lalu klik "Save Version" untuk menyimpan snapshot baru.',
+          });
+          setVersionsOpen(true);
+        }}
+        aiOpen={aiOpen}
+        onToggleAi={() => setAiOpen((o) => !o)}
         onImportJson={handleTriggerImportJson}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
@@ -1512,6 +1579,20 @@ export default function App() {
         onDeleteVersion={handleDeleteVersion}
         onExportVersion={handleExportVersion}
         onImportJson={handleTriggerImportJson}
+      />
+
+      <AiAssistantPanel
+        open={aiOpen}
+        onClose={() => setAiOpen(false)}
+        project={project}
+        currentDrc={problems}
+        onApplyProject={handleApplyAiProject}
+        onSaveProjectAsVersion={handleSaveProjectAsVersion}
+        onOpenVersions={() => {
+          setVersionStatus(null);
+          setVersionsOpen(true);
+        }}
+        onLog={appendBuildLog}
       />
 
       <input

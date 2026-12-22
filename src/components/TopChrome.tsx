@@ -38,6 +38,7 @@ import {
   Save16Regular,
   SerialPort16Regular,
   ShieldCheckmark16Regular,
+  Sparkle16Regular,
   Stop16Regular,
   Wrench16Regular,
 } from '@fluentui/react-icons';
@@ -60,6 +61,9 @@ interface TopChromeProps {
   onSaveProject: () => void;
   versionsCount: number;
   onOpenVersions: () => void;
+  onQuickSaveVersion: () => void;
+  aiOpen: boolean;
+  onToggleAi: () => void;
   onImportJson: () => void;
   canUndo: boolean;
   canRedo: boolean;
@@ -96,6 +100,9 @@ export const TopChrome: React.FC<TopChromeProps> = ({
   onSaveProject,
   versionsCount,
   onOpenVersions,
+  onQuickSaveVersion,
+  aiOpen,
+  onToggleAi,
   onImportJson,
   canUndo,
   canRedo,
@@ -265,7 +272,8 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             <MenuPopover>
               <MenuList>
                 <MenuItem icon={<Save16Regular />} onClick={onSaveProject}>Save Project (Ctrl+S)</MenuItem>
-                <MenuItem icon={<History16Regular />} onClick={onOpenVersions}>Version History... (Ctrl+Shift+S)</MenuItem>
+                <MenuItem icon={<Save16Regular />} onClick={onQuickSaveVersion}>Save Version Snapshot...</MenuItem>
+                <MenuItem icon={<History16Regular />} onClick={onOpenVersions}>Load Version / History... (Ctrl+Shift+S)</MenuItem>
                 <MenuItem icon={<FolderOpen16Regular />} onClick={onImportJson}>Import FSM Project (.json)...</MenuItem>
                 <MenuItem icon={<DocumentCode16Regular />} onClick={() => onExportBundle('ino')}>Export Main Sketch (.ino)</MenuItem>
                 <MenuItem icon={<Code16Regular />} onClick={() => onExportBundle('cpp')}>Export statechart_generated.cpp</MenuItem>
@@ -332,6 +340,7 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
+                <MenuItem icon={<Sparkle16Regular />} onClick={onToggleAi}>AI FSM Assistant (Design / Flowchart / Audit)</MenuItem>
                 <MenuItem icon={<CheckmarkCircle16Regular />} onClick={onVerify}>Run DRC & Pin Validation</MenuItem>
                 <MenuItem icon={<Grid16Regular />} onClick={onOpenStateMatrix}>Open State Transition Matrix</MenuItem>
                 <MenuItem icon={<Wrench16Regular />} onClick={onOpenPinDiagnostics}>Pin Diagnostics</MenuItem>
@@ -366,6 +375,24 @@ export const TopChrome: React.FC<TopChromeProps> = ({
           >
             Save
           </Button>
+          <Tooltip
+            content="AI FSM Assistant: Design from prompt/flowchart image, modify, and validate"
+            relationship="label"
+          >
+            <Button
+              size="small"
+              appearance={aiOpen ? 'secondary' : 'subtle'}
+              icon={<Sparkle16Regular />}
+              onClick={onToggleAi}
+              className={`!text-[12px] !font-medium !h-[26px] ${
+                aiOpen
+                  ? '!text-[#008272] !bg-[#E6F4F1] !border-[#008272]'
+                  : '!text-[#006B5E] hover:!bg-[#E6F4F1]'
+              }`}
+            >
+              AI Assistant
+            </Button>
+          </Tooltip>
           <Tooltip
             content={`Save or load versions (${versionsCount} saved)`}
             relationship="label"

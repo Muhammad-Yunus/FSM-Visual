@@ -65,6 +65,10 @@ Tabular transition priority, guard expression audit, and transition class inspec
 │   ├── fsm-studio-pin-mapping.jpg
 │   └── fsm-studio-state-matrix.jpg
 ├── FSM_Visual_Colab_Runtime.ipynb       # Complete Google Colab runtime installer notebook
+├── install-windows.bat                  # Double-click Windows installer & safe launcher
+├── scripts/
+│   └── windows/
+│       └── install-and-run.ps1          # PowerShell installer, strict checker & traced launcher
 ├── src/
 │   ├── assets/images/                   # Official PJRC Teensy 4.1 top-down photograph
 │   ├── components/
@@ -166,6 +170,26 @@ arduino-cli config add board_manager.additional_urls https://www.pjrc.com/teensy
 arduino-cli core update-index
 arduino-cli core install teensy:avr
 ```
+
+### Windows Automated Installer & Safe Launcher
+
+Double-click `install-windows.bat` or run from PowerShell:
+
+```powershell
+# Full install, strict validation, and launch (dev mode)
+.\install-windows.bat
+
+# Production build & launch
+.\install-windows.bat -Mode prod
+
+# Install & verify dependencies only (no server launch)
+.\install-windows.bat -SkipLaunch -VerboseLogs
+
+# UI/Simulator only (skip arduino-cli & Teensy core)
+.\install-windows.bat -SkipTeensy
+```
+
+The installer checks OS/disk/network/project integrity, auto-installs missing Node.js LTS (`>= 20.x`), `arduino-cli`, `teensy:avr` core, and `npm` dependencies, runs `tsc --noEmit` validation, checks port `3000` conflicts, verifies `/api/ports` health readiness before opening the browser, and writes full timestamped tracing logs to `logs\install-windows-latest.log` (plus server stdout/stderr logs in `logs\`).
 
 ### 2. Install Dependencies & Start Development Server
 

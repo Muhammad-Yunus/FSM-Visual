@@ -5,6 +5,11 @@ import express from 'express';
 import { createServer as createViteServer } from 'vite';
 import { computeMemoryMetrics, generateTeensyCode } from './src/engine/codegen.ts';
 import { validateFsmProject } from './src/engine/drc.ts';
+import {
+  normalizeErrorForClient,
+  runAiFsmAssistant,
+  validateAiRequestPayload,
+} from './src/server/aiFsmAssistant.ts';
 import type { FsmProject, SerialPortInfo } from './src/types/fsm.ts';
 
 const PORT = 3000;
@@ -252,14 +257,22 @@ function parseTeensySizeOutput(output: string) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '12mb' }));
   app.use(
     (
-      err: Error & { status?: number },
+      err: Error & { status?: number; type?: string },
       _req: express.Request,
       res: express.Response,
       next: express.NextFunction
     ) => {
+      if (err && (err.status === 413 || err.type === 'entity.too.large')) {
+        serverLog('warn', 'http', 'Request payload exceeded 12mb limit', { error: err.message });
+        res.status(413).json({
+          ok: false,
+          error: 'Ukuran data/gambar terlalu besar (maksimum 12 MB). Kompres gambar terlebih dahulu.',
+        });
+        return;
+      }
       if (err && (err instanceof SyntaxError || err.status === 400)) {
         serverLog('warn', 'http', 'Malformed JSON request body', { error: err.message });
         res.status(400).json({ ok: false, error: 'Malformed JSON request body' });
@@ -607,6 +620,58 @@ async function startServer() {
       });
     } finally {
       activeJob = null;
+    }
+  });
+
+  app.post('/api/ai/fsm-assistant', async (req, res) => {
+    const jobId = makeJobId('ai');
+    const startedAt = Date.now();
+
+    const parsed = validateAiRequestPayload(req.body);
+    if (!parsed.ok) {
+      serverLog('warn', jobId, 'Invalid AI assistant request', { error: parsed.error });
+      res.status(400).json({ ok: false, jobId, error: parsed.error });
+      return;
+    }
+
+    const aiReq = parsed.value;
+    serverLog('info', jobId, 'Starting AI FSM assistant request', {
+      mode: aiReq.mode,
+      hasImage: Boolean(aiReq.image),
+      imageMime: aiReq.image?.mimeType,
+      promptLen: aiReq.prompt.length,
+      nodesCount: aiReq.currentProject.nodes?.length ?? 0,
+    });
+
+    try {
+      const result = await runAiFsmAssistant(aiReq, (level, message, meta) => {
+        serverLog(level, jobId, message, meta);
+      });
+      const durationMs = Date.now() - startedAt;
+      serverLog('info', jobId, 'AI FSM assistant request completed', {
+        modeUsed: result.modeUsed,
+        model: result.model,
+        findingsCount: result.findings.length,
+        hasProposedProject: Boolean(result.proposedProject),
+        proposedErrors: result.proposedDrc?.errorsCount ?? null,
+        proposedWarnings: result.proposedDrc?.warningsCount ?? null,
+        durationMs,
+      });
+      res.json({ ...result, jobId, durationMs });
+    } catch (err) {
+      const durationMs = Date.now() - startedAt;
+      const mapped = normalizeErrorForClient(err);
+      serverLog('error', jobId, 'AI FSM assistant request failed', {
+        status: mapped.status,
+        error: mapped.message,
+        durationMs,
+      });
+      res.status(mapped.status).json({
+        ok: false,
+        jobId,
+        durationMs,
+        error: mapped.message,
+      });
     }
   });
 
