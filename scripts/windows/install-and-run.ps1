@@ -438,12 +438,19 @@ function Get-PortOwner {
 
 function Test-FsmServerReady {
     param([int]$TargetPort)
-    try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$TargetPort/api/ports" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
-        return ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300)
-    } catch {
-        return $false
+    # Fast non-blocking health endpoint (does not spawn arduino-cli)
+    foreach ($endpoint in @('/api/health', '/api/ports')) {
+        $timeout = if ($endpoint -eq '/api/health') { 2 } else { 5 }
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$TargetPort$endpoint" -UseBasicParsing -TimeoutSec $timeout -ErrorAction Stop
+            if ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 300) {
+                return $true
+            }
+        } catch {
+            # Continue to fallback endpoint or retry next tick
+        }
     }
+    return $false
 }
 
 function Write-FailureDiagnostics {
@@ -462,11 +469,24 @@ function Write-FailureDiagnostics {
     }
     $pathHits = @($env:Path -split ';' | Where-Object { $_ -match 'node|npm|arduino|teensy' })
     Write-Log -Level ERROR -Scope 'DIAG' -Message "Relevant PATH  : $($pathHits -join ' | ')"
+    if (Test-Path -LiteralPath $ServerLogFile) {
+        $outTail = Get-Content -LiteralPath $ServerLogFile -Tail 20 -ErrorAction SilentlyContinue
+        if ($outTail) {
+            Write-Log -Level ERROR -Scope 'DIAG' -Message "Last server stdout lines:"
+            foreach ($l in $outTail) {
+                Write-LogFileLine -Line "    [server-out] $l"
+                Write-Host "    [server-out] $l" -ForegroundColor DarkGray
+            }
+        }
+    }
     if (Test-Path -LiteralPath $ServerErrLogFile) {
         $tail = Get-Content -LiteralPath $ServerErrLogFile -Tail 20 -ErrorAction SilentlyContinue
         if ($tail) {
             Write-Log -Level ERROR -Scope 'DIAG' -Message "Last server stderr lines:"
-            foreach ($l in $tail) { Write-LogFileLine -Line "    [server-err] $l" }
+            foreach ($l in $tail) {
+                Write-LogFileLine -Line "    [server-err] $l"
+                Write-Host "    [server-err] $l" -ForegroundColor DarkRed
+            }
         }
     }
     Write-Log -Level ERROR -Scope 'DIAG' -Message 'Tip: Share the log file above when reporting an installation issue.'
@@ -837,7 +857,7 @@ try {
             }
             Write-Log -Level INFO -Message "Running npm $($npmArgs -join ' ') ..."
             Invoke-WithRetry -Label "npm $($npmArgs[0])" -MaxAttempts 2 -DelaySeconds 5 -ScriptBlock {
-                Invoke-External -FilePath $npmExe -Arguments $npmArgs -TimeoutSec 600 -StreamOutput
+                Invoke-External -FilePath $npmExe -Arguments $npmArgs -TimeoutSec 900 -StreamOutput
             } | Out-Null
         } else {
             Write-Log -Level INFO -Message 'Existing node_modules passed integrity check. Skipping reinstall.'
@@ -925,7 +945,8 @@ try {
             Write-Log -Level INFO -Message "Server process spawned (PID $($script:ServerProcess.Id)). Waiting for readiness..."
 
             $ready = $false
-            $maxWaitSec = 30
+            $maxWaitSec = 90
+            $nextProgressSec = 10
             $waitWatch = [System.Diagnostics.Stopwatch]::StartNew()
             while ($waitWatch.Elapsed.TotalSeconds -lt $maxWaitSec) {
                 if ($script:ServerProcess.HasExited) {
@@ -939,11 +960,15 @@ try {
                     $ready = $true
                     break
                 }
+                if ($waitWatch.Elapsed.TotalSeconds -ge $nextProgressSec) {
+                    Write-Log -Level INFO -Message "Still waiting for server startup ($([math]::Round($waitWatch.Elapsed.TotalSeconds))s / ${maxWaitSec}s)..."
+                    $nextProgressSec += 10
+                }
                 Start-Sleep -Milliseconds 500
             }
 
             if (-not $ready) {
-                throw "Server did not become healthy on http://127.0.0.1:$Port/api/ports within ${maxWaitSec}s. Inspect $ServerErrLogFile"
+                throw "Server did not become healthy on http://127.0.0.1:$Port/api/health within ${maxWaitSec}s. Inspect $ServerLogFile and $ServerErrLogFile"
             }
 
             Write-Log -Level SUCCESS -Message "FSM Visual is live at http://localhost:$Port (ready in $([math]::Round($waitWatch.Elapsed.TotalSeconds, 1))s)"

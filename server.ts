@@ -296,6 +296,15 @@ async function startServer() {
     });
   });
 
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      status: 'ready',
+      port: PORT,
+      timestamp: Date.now(),
+    });
+  });
+
   app.post('/api/project/verify', (req, res) => {
     if (!isValidProjectPayload(req.body)) {
       res.status(400).json({ error: 'Invalid FSM project payload' });
