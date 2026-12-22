@@ -1446,7 +1446,7 @@ export default function App() {
           <main className="flex-1 flex min-h-0 overflow-hidden">
             {(viewMode === 'canvas' || viewMode === 'split') && (
               <div
-                className={`h-full min-w-0 ${
+                className={`h-full min-h-0 min-w-0 overflow-hidden ${
                   viewMode === 'split'
                     ? 'w-1/2 border-r border-[#E1DFDD]'
                     : 'w-full'
@@ -1495,7 +1495,7 @@ export default function App() {
 
             {(viewMode === 'code' || viewMode === 'split') && (
               <div
-                className={`h-full min-w-0 ${
+                className={`h-full min-h-0 min-w-0 overflow-hidden ${
                   viewMode === 'split' ? 'w-1/2' : 'w-full'
                 }`}
               >

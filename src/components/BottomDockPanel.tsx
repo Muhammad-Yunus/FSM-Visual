@@ -310,7 +310,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
 
       {/* Main Content Area */}
       {activeTab === 'problems' ? (
-        <div className="flex-1 overflow-y-auto px-3 py-1.5 bg-white">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 py-1.5 bg-white">
           {problems.length === 0 ? (
             <div className="h-full flex items-center gap-2 text-[12px] text-[#008272]">
               <CheckmarkCircle16Filled />
@@ -349,7 +349,7 @@ export const BottomDockPanel: React.FC<BottomDockPanelProps> = ({
       ) : (
         <div
           ref={logViewportRef}
-          className="flex-1 overflow-y-auto px-3 py-1.5 bg-white font-mono-code text-[11.5px] leading-[1.45] select-text"
+          className="flex-1 min-h-0 overflow-y-auto px-3 py-1.5 bg-white font-mono-code text-[11.5px] leading-[1.45] select-text"
         >
           {activeLogs.map((entry) => (
             <div

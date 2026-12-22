@@ -517,8 +517,15 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
   );
 
   useLayoutEffect(() => {
+    const sameMeta = (a: MidArrowMeta, b: MidArrowMeta) =>
+      Math.abs(a.x - b.x) < 0.25 &&
+      Math.abs(a.y - b.y) < 0.25 &&
+      Math.abs(a.angle - b.angle) < 0.25 &&
+      Math.abs(a.labelX - b.labelX) < 0.25 &&
+      Math.abs(a.labelY - b.labelY) < 0.25;
+
     if (forcedMid) {
-      setArrowMeta(forcedMid);
+      setArrowMeta((prev) => (sameMeta(prev, forcedMid) ? prev : forcedMid));
       return;
     }
     const el = pathRef.current;
@@ -548,7 +555,8 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
       } else {
         lx = pMid.x + 48;
       }
-      setArrowMeta({ x: pMid.x, y: pMid.y, angle, labelX: lx, labelY: ly });
+      const nextMeta: MidArrowMeta = { x: pMid.x, y: pMid.y, angle, labelX: lx, labelY: ly };
+      setArrowMeta((prev) => (sameMeta(prev, nextMeta) ? prev : nextMeta));
     } catch {
       // ignore SVG measurement fallback
     }
@@ -1027,7 +1035,7 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
       <div
         ref={wrapperRef}
         data-theme="light"
-        className="relative flex-1 w-full bg-white"
+        className="relative flex-1 min-h-0 min-w-0 w-full bg-white overflow-hidden"
         onDragOver={handleDragOver}
         onDrop={handleDrop}
       >

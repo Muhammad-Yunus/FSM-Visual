@@ -12,6 +12,50 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+    <script>
+      (function () {
+        if (typeof window === 'undefined' || !('ResizeObserver' in window)) return;
+        var NativeRO = window.ResizeObserver;
+        function SafeResizeObserver(callback) {
+          if (!(this instanceof SafeResizeObserver)) {
+            throw new TypeError("Failed to construct 'ResizeObserver': Please use the 'new' operator");
+          }
+          var self = this;
+          var rafId = 0;
+          var pending = new Map();
+          var native = new NativeRO(function (entries) {
+            for (var i = 0; i < entries.length; i++) {
+              pending.set(entries[i].target, entries[i]);
+            }
+            if (rafId) return;
+            rafId = window.requestAnimationFrame(function () {
+              rafId = 0;
+              if (!pending.size) return;
+              var batch = Array.from(pending.values());
+              pending.clear();
+              callback(batch, self);
+            });
+          });
+          this.observe = function (target, options) {
+            return native.observe(target, options);
+          };
+          this.unobserve = function (target) {
+            pending.delete(target);
+            return native.unobserve(target);
+          };
+          this.disconnect = function () {
+            if (rafId) {
+              window.cancelAnimationFrame(rafId);
+              rafId = 0;
+            }
+            pending.clear();
+            return native.disconnect();
+          };
+        }
+        SafeResizeObserver.prototype = NativeRO.prototype;
+        window.ResizeObserver = SafeResizeObserver;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

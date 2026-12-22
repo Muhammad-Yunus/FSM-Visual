@@ -211,31 +211,14 @@ function Refresh-SessionPath {
     Write-Log -Level DEBUG -Scope 'PATH' -Message 'Refreshed session PATH' -Meta @{ entries = $dedup.Count }
 }
 
-function Add-ToUserPath {
+function Add-ToSessionPath {
     param([Parameter(Mandatory = $true)] [string]$Directory)
     $resolved = [System.IO.Path]::GetFullPath($Directory).TrimEnd('\')
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if ($null -eq $userPath) { $userPath = '' }
-    $parts = @($userPath -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') } | Where-Object { $_ })
-
-    $alreadyPresent = $false
-    foreach ($p in $parts) {
-        if ($p.Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase)) {
-            $alreadyPresent = $true
-            break
-        }
-    }
-
-    if (-not $alreadyPresent) {
-        $newUserPath = (@($parts + $resolved)) -join ';'
-        [Environment]::SetEnvironmentVariable('Path', $newUserPath, 'User')
-        Write-Log -Level INFO -Scope 'PATH' -Message "Added directory to User PATH: $resolved"
-    }
-
-    # Ensure current session has it immediately
+    # Only prepend to the current process session PATH so global Windows User/Machine PATH is never modified.
     $sessionParts = @($env:Path -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') } | Where-Object { $_ })
     if (-not ($sessionParts | Where-Object { $_.Equals($resolved, [System.StringComparison]::OrdinalIgnoreCase) })) {
         $env:Path = "$resolved;$env:Path"
+        Write-Log -Level DEBUG -Scope 'PATH' -Message "Prepended directory to session PATH only (global PATH untouched): $resolved"
     }
 }
 
@@ -620,10 +603,20 @@ try {
     Invoke-Step -Name 'NODEJS' -Description "Checking Node.js (>= v$MinNodeMajor.x) and npm" -Action {
         $nodeCandidates = @(
             'C:\Program Files\nodejs\node.exe',
-            'C:\Program Files (x86)\nodejs\node.exe'
+            'C:\Program Files (x86)\nodejs\node.exe',
+            (Join-Path $env:LOCALAPPDATA 'Volta\bin\node.exe'),
+            (Join-Path $env:USERPROFILE 'scoop\apps\nodejs-lts\current\node.exe'),
+            (Join-Path $env:USERPROFILE 'scoop\apps\nodejs\current\node.exe'),
+            'C:\ProgramData\chocolatey\bin\node.exe'
         )
+        if ($env:NVM_SYMLINK) {
+            $nodeCandidates += (Join-Path $env:NVM_SYMLINK 'node.exe')
+        }
         $nodeExe = Find-Executable -Name 'node.exe' -CandidatePaths $nodeCandidates
         $script:NodeInfo = Get-NodeVersionInfo -NodeExe $nodeExe
+        if ($null -ne $script:NodeInfo -and $script:NodeInfo.Major -ge $MinNodeMajor) {
+            Write-Log -Level INFO -Message "Reusing existing Node.js installation (read-only, untouched): $($script:NodeInfo.Raw) at $($script:NodeInfo.Path)"
+        }
 
         if ($null -eq $script:NodeInfo -or $script:NodeInfo.Major -lt $MinNodeMajor) {
             $foundDesc = if ($script:NodeInfo) { "$($script:NodeInfo.Raw) (< v$MinNodeMajor)" } else { 'not found' }
@@ -655,9 +648,7 @@ try {
         }
 
         $nodeDir = Split-Path -Parent $script:NodeInfo.Path
-        if (-not ($env:Path -split ';' | Where-Object { $_.TrimEnd('\').Equals($nodeDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) })) {
-            $env:Path = "$nodeDir;$env:Path"
-        }
+        Add-ToSessionPath -Directory $nodeDir
 
         $npmExe = Find-Executable -Name 'npm.cmd' -CandidatePaths @(
             (Join-Path $nodeDir 'npm.cmd'),
@@ -675,19 +666,24 @@ try {
 
     # Step 3: Check / Install arduino-cli & PJRC Teensyduino core (teensy:avr)
     if (-not $SkipTeensy) {
-        Invoke-Step -Name 'ARDUINO_CLI' -Description 'Checking arduino-cli toolchain' -Action {
+        Invoke-Step -Name 'ARDUINO_CLI' -Description 'Checking arduino-cli toolchain (read-only reuse if present)' -Action {
             $cliCandidates = @(
+                (Join-Path $env:LOCALAPPDATA 'Programs\FSMVisual\arduino-cli\arduino-cli.exe'),
                 (Join-Path $env:LOCALAPPDATA 'Programs\Arduino CLI\arduino-cli.exe'),
                 (Join-Path $env:LOCALAPPDATA 'Programs\ArduinoCLI\arduino-cli.exe'),
+                (Join-Path $env:LOCALAPPDATA 'Programs\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe'),
                 'C:\Program Files\Arduino CLI\arduino-cli.exe',
                 'C:\Program Files\arduino-cli\arduino-cli.exe',
+                'C:\Program Files\Arduino IDE\resources\app\lib\backend\resources\arduino-cli.exe',
+                'C:\ProgramData\chocolatey\bin\arduino-cli.exe',
+                (Join-Path $env:USERPROFILE 'scoop\shims\arduino-cli.exe'),
                 (Join-Path $env:USERPROFILE 'bin\arduino-cli.exe'),
                 (Join-Path $env:USERPROFILE '.arduino-cli\arduino-cli.exe')
             )
             $script:ArduinoCliPath = Find-Executable -Name 'arduino-cli.exe' -CandidatePaths $cliCandidates
 
             if (-not $script:ArduinoCliPath) {
-                Write-Log -Level WARN -Message 'arduino-cli not found. Attempting installation...'
+                Write-Log -Level WARN -Message 'arduino-cli not found in PATH or standard locations. Installing an isolated copy...'
                 $installed = $false
 
                 if ($script:HasWinget) {
@@ -704,12 +700,13 @@ try {
                         $script:ArduinoCliPath = Find-Executable -Name 'arduino-cli.exe' -CandidatePaths $cliCandidates
                         if ($script:ArduinoCliPath) { $installed = $true }
                     } catch {
-                        Write-Log -Level WARN -Message "winget install ArduinoSA.CLI failed ($($_.Exception.Message)). Falling back to official ZIP download..."
+                        Write-Log -Level WARN -Message "winget install ArduinoSA.CLI failed ($($_.Exception.Message)). Falling back to isolated ZIP download..."
                     }
                 }
 
                 if (-not $installed) {
-                    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\ArduinoCLI'
+                    # Isolated per-app location avoids colliding with or modifying any other app's arduino-cli
+                    $installDir = Join-Path $env:LOCALAPPDATA 'Programs\FSMVisual\arduino-cli'
                     if (-not (Test-Path -LiteralPath $installDir)) {
                         New-Item -ItemType Directory -Path $installDir -Force | Out-Null
                     }
@@ -722,7 +719,7 @@ try {
                             Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
                         } | Out-Null
 
-                        Write-Log -Level INFO -Message "Extracting arduino-cli to $installDir ..."
+                        Write-Log -Level INFO -Message "Extracting isolated arduino-cli to $installDir ..."
                         Expand-Archive -LiteralPath $zipPath -DestinationPath $installDir -Force
                     } finally {
                         if (Test-Path -LiteralPath $zipPath) {
@@ -734,54 +731,22 @@ try {
                     if (-not (Test-Path -LiteralPath $exeCandidate)) {
                         throw "arduino-cli.exe not found after extracting archive to $installDir."
                     }
-                    Add-ToUserPath -Directory $installDir
+                    Add-ToSessionPath -Directory $installDir
                     $script:ArduinoCliPath = $exeCandidate
                 }
             } else {
-                # Make sure its directory is in current session PATH so server.ts can spawn 'arduino-cli'
+                # Reuse existing installation strictly read-only: only prepend to current session PATH so server.ts can spawn it
                 $cliDir = Split-Path -Parent $script:ArduinoCliPath
-                if (-not ($env:Path -split ';' | Where-Object { $_.TrimEnd('\').Equals($cliDir.TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase) })) {
-                    Add-ToUserPath -Directory $cliDir
-                }
+                Add-ToSessionPath -Directory $cliDir
+                Write-Log -Level INFO -Message "Reusing existing arduino-cli installation (read-only, global PATH untouched): $script:ArduinoCliPath"
             }
 
             $verRes = Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('version') -TimeoutSec 20
             Write-Log -Level SUCCESS -Message "arduino-cli ready: $($verRes.StdOut.Trim())" -Meta @{ path = $script:ArduinoCliPath }
         }
 
-        Invoke-Step -Name 'TEENSY_CORE' -Description 'Configuring PJRC Teensyduino index & verifying teensy:avr core' -Action {
-            # Initialize config only if missing (do not overwrite existing user config)
-            $defaultCfgFile = Join-Path $env:LOCALAPPDATA 'Arduino15\arduino-cli.yaml'
-            $userCfgFile = Join-Path $env:USERPROFILE '.arduino15\arduino-cli.yaml'
-            if (-not (Test-Path -LiteralPath $defaultCfgFile) -and -not (Test-Path -LiteralPath $userCfgFile)) {
-                Write-Log -Level INFO -Message 'Initializing arduino-cli configuration...'
-                Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('config', 'init') -AllowNonZero -TimeoutSec 20 | Out-Null
-            }
-            $cfgDump = Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('config', 'dump', '--format', 'json') -TimeoutSec 20
-
-            # Ensure PJRC URL is registered idempotently
-            $hasUrl = $false
-            try {
-                $cfgObj = $cfgDump.StdOut | ConvertFrom-Json
-                if ($cfgObj.board_manager -and $cfgObj.board_manager.additional_urls) {
-                    foreach ($u in $cfgObj.board_manager.additional_urls) {
-                        if ($u -eq $TeensyBoardIndexUrl) { $hasUrl = $true; break }
-                    }
-                }
-            } catch {
-                $hasUrl = ($cfgDump.StdOut -like "*$TeensyBoardIndexUrl*")
-            }
-
-            if (-not $hasUrl) {
-                Write-Log -Level INFO -Message "Adding PJRC Teensyduino board URL: $TeensyBoardIndexUrl"
-                Invoke-External -FilePath $script:ArduinoCliPath -Arguments @(
-                    'config', 'add', 'board_manager.additional_urls', $TeensyBoardIndexUrl
-                ) -TimeoutSec 20 | Out-Null
-            } else {
-                Write-Log -Level DEBUG -Message 'PJRC Teensyduino URL already registered.'
-            }
-
-            # Check whether teensy:avr is already installed
+        Invoke-Step -Name 'TEENSY_CORE' -Description 'Verifying teensy:avr core without modifying existing arduino-cli config' -Action {
+            # Check read-only FIRST whether teensy:avr is already installed before touching any index or config.
             $coreListRes = Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('core', 'list', '--format', 'json') -AllowNonZero -TimeoutSec 30
             $isInstalled = $false
             $installedVersion = ''
@@ -802,20 +767,27 @@ try {
             }
 
             if (-not $isInstalled) {
-                Write-Log -Level INFO -Message 'teensy:avr core not installed yet. Updating board index...'
-                Invoke-WithRetry -Label 'arduino-cli core update-index' -MaxAttempts 3 -DelaySeconds 5 -ScriptBlock {
-                    Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('core', 'update-index') -TimeoutSec 180 -StreamOutput
+                # Do NOT call 'config init' or 'config add': pass --additional-urls per command so user's global arduino-cli.yaml stays untouched.
+                Write-Log -Level INFO -Message 'teensy:avr core not installed yet. Updating index using transient --additional-urls (global arduino-cli.yaml untouched)...'
+                Invoke-WithRetry -Label 'arduino-cli core update-index (teensy)' -MaxAttempts 3 -DelaySeconds 5 -ScriptBlock {
+                    Invoke-External -FilePath $script:ArduinoCliPath -Arguments @(
+                        'core', 'update-index',
+                        '--additional-urls', $TeensyBoardIndexUrl
+                    ) -TimeoutSec 180 -StreamOutput
                 } | Out-Null
 
-                Write-Log -Level INFO -Message 'Installing teensy:avr core (this may take several minutes)...'
+                Write-Log -Level INFO -Message 'Installing teensy:avr core (existing cores and arduino-cli.yaml remain untouched; this may take several minutes)...'
                 Invoke-WithRetry -Label 'arduino-cli core install teensy:avr' -MaxAttempts 2 -DelaySeconds 8 -ScriptBlock {
-                    Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('core', 'install', 'teensy:avr') -TimeoutSec 900 -StreamOutput
+                    Invoke-External -FilePath $script:ArduinoCliPath -Arguments @(
+                        'core', 'install', 'teensy:avr',
+                        '--additional-urls', $TeensyBoardIndexUrl
+                    ) -TimeoutSec 900 -StreamOutput
                 } | Out-Null
             } else {
-                Write-Log -Level INFO -Message "teensy:avr core already installed (version: $installedVersion)."
+                Write-Log -Level INFO -Message "teensy:avr core already installed (version: $installedVersion). Skipping update/install; existing config and other cores untouched."
             }
 
-            # Strict post-check: verify Teensy 4.1 FQBN details resolve cleanly
+            # Strict read-only post-check: verify Teensy 4.1 FQBN details resolve cleanly
             $boardRes = Invoke-External -FilePath $script:ArduinoCliPath -Arguments @('board', 'details', '--fqbn', 'teensy:avr:teensy41') -TimeoutSec 30
             if ($boardRes.StdOut -notmatch 'Teensy 4\.1') {
                 throw 'teensy:avr core check failed: board FQBN teensy:avr:teensy41 did not resolve to Teensy 4.1.'
