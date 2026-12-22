@@ -10,6 +10,8 @@ export interface TeensyPinSpec {
   i2cBus?: { bus: 'Wire' | 'Wire1' | 'Wire2'; role: 'SDA' | 'SCL'; pairPin: string };
   spiBus?: { bus: 'SPI' | 'SPI1'; role: 'CS' | 'MOSI' | 'MISO' | 'SCK' };
   uartBus?: { bus: string; role: 'RX' | 'TX' };
+  canBus?: { bus: 'CAN1' | 'CAN2' | 'CAN3'; role: 'TX' | 'RX' };
+  qdecCapable?: boolean;
   isOnboardLed?: boolean;
   // Relative anchor coordinates (%) over the top-down Teensy 4.1 board photo
   boardSide: 'left' | 'right' | 'bottom';
@@ -82,6 +84,18 @@ const UART_MAP: Record<number, TeensyPinSpec['uartBus']> = {
   35: { bus: 'Serial8', role: 'TX' },
 };
 
+const CAN_MAP: Record<number, TeensyPinSpec['canBus']> = {
+  22: { bus: 'CAN1', role: 'TX' },
+  23: { bus: 'CAN1', role: 'RX' },
+  1: { bus: 'CAN2', role: 'TX' },
+  0: { bus: 'CAN2', role: 'RX' },
+  31: { bus: 'CAN3', role: 'TX' },
+  30: { bus: 'CAN3', role: 'RX' },
+};
+
+// Teensy 4.1 XBAR pins supporting hardware QuadEncoder (ENC1-4)
+const QDEC_PINS = new Set([0, 1, 2, 3, 4, 5, 7, 8, 30, 31, 33, 36, 37]);
+
 // Real PJRC Teensy 4.1 top-down orientation (Micro-USB at top, micro-SD at bottom):
 // Left edge  (top->bottom, 24 pads): G, 0..12, 3V, 24..32
 // Right edge (top->bottom, 24 pads): 5V, G, 3V, 23..13, G, 41..33
@@ -115,6 +129,8 @@ export const TEENSY_41_PIN_SPECS: TeensyPinSpec[] = (() => {
       i2cBus: I2C_MAP[pin],
       spiBus: SPI_MAP[pin],
       uartBus: UART_MAP[pin],
+      canBus: CAN_MAP[pin],
+      qdecCapable: QDEC_PINS.has(pin),
       isOnboardLed: pin === 13,
       boardSide: onLeft ? 'left' : 'right',
       anchorX,
@@ -155,6 +171,8 @@ export function inferPinCategory(mode: string): PinCategory {
   if (m.includes('sdio') || m.includes('sdfat') || m.includes('sd')) return 'sdio';
   if (m.includes('pwm')) return 'pwm';
   if (m.includes('uart') || m.includes('serial')) return 'uart';
+  if (m.includes('can')) return 'can';
+  if (m.includes('quad') || m.includes('qdec') || m.includes('encoder')) return 'qdec';
   return 'digital';
 }
 
@@ -196,7 +214,7 @@ export const DEFAULT_SENSORY_PIPELINE_PROJECT: FsmProject = {
       timeoutFallbackEnabled: true,
       timeoutFallbackMs: 1000,
       watchdogBound: 'WDT_TEENSY_41',
-      onEntry: 'initBoardPins();\nWire.begin();\nanalogReadResolution(12);',
+      onEntry: 'Wire.begin();\nanalogReadResolution(12);',
       onDuring: 'sys_ready = true;',
       onExit: 'stateTimer = 0;',
       dmaEnabled: false,
@@ -396,4 +414,84 @@ export const DEFAULT_SENSORY_PIPELINE_PROJECT: FsmProject = {
       category: 'sdio',
     },
   ],
+  variables: [
+    {
+      id: 'var_sys_ready',
+      name: 'sys_ready',
+      type: 'bool',
+      initialValue: 'true',
+      isVolatile: true,
+      serialWritable: true,
+      description: 'Peripheral init complete flag',
+    },
+    {
+      id: 'var_dma_complete',
+      name: 'dma_complete',
+      type: 'bool',
+      initialValue: 'false',
+      isVolatile: true,
+      serialWritable: true,
+      description: 'ADC/DMA frame ready flag',
+    },
+    {
+      id: 'var_buffer_ready',
+      name: 'buffer_ready',
+      type: 'bool',
+      initialValue: 'true',
+      isVolatile: true,
+      serialWritable: true,
+      description: 'Consumer buffer ready flag',
+    },
+    {
+      id: 'var_process_complete',
+      name: 'process_complete',
+      type: 'bool',
+      initialValue: 'false',
+      isVolatile: true,
+      serialWritable: true,
+      description: 'DSP pipeline finished flag',
+    },
+    {
+      id: 'var_fault_flag',
+      name: 'fault_flag',
+      type: 'uint8_t',
+      initialValue: '0',
+      isVolatile: true,
+      serialWritable: true,
+      description: 'Emergency stop / fault code latch',
+    },
+    {
+      id: 'var_poll_interval',
+      name: 'poll_interval',
+      type: 'uint32_t',
+      initialValue: '0',
+      isVolatile: true,
+      serialWritable: false,
+      description: 'Self-loop polling divider counter',
+    },
+    {
+      id: 'var_sample_index',
+      name: 'sampleIndex',
+      type: 'uint32_t',
+      initialValue: '0',
+      isVolatile: true,
+      serialWritable: false,
+      description: 'Active DMA sample ring index',
+    },
+  ],
+  globalTransitions: [],
+  interrupts: [],
+  userHooks: {
+    includes: '',
+    declarations: '',
+    helpers: '',
+    onGlobalSetup: '',
+    onGlobalLoop: '',
+  },
+  wdtConfig: {
+    enabled: false,
+    timeoutSec: 2,
+  },
+  eventQueueSize: 16,
+  codeStyle: 'functions',
 };

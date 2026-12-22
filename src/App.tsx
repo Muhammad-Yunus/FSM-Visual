@@ -14,6 +14,17 @@ import {
   type SimContext,
   stepFsmSimulation,
 } from './engine/simulator.ts';
+import {
+  buildVersionFilename,
+  createVersionEntry,
+  loadVersionHistory,
+  MAX_IMPORT_FILE_BYTES,
+  MAX_VERSION_ENTRIES,
+  projectsAreEqual,
+  safeCloneProject,
+  saveVersionHistory,
+  validateImportedProject,
+} from './engine/versionHistory.ts';
 import { BottomDockPanel } from './components/BottomDockPanel.tsx';
 import { CodeEditorPanel } from './components/CodeEditorPanel.tsx';
 import { LeftSidebar, type PaletteItem } from './components/LeftSidebar.tsx';
@@ -21,12 +32,14 @@ import { RightSidebar } from './components/RightSidebar.tsx';
 import { StatechartCanvas } from './components/StatechartCanvas.tsx';
 import { StateMatrixModal } from './components/StateMatrixModal.tsx';
 import { TopChrome } from './components/TopChrome.tsx';
+import { VersionHistoryModal } from './components/VersionHistoryModal.tsx';
 import type {
   BottomPanelTab,
   DrcProblem,
   FsmProject,
   FsmStateNode,
   FsmTransition,
+  FsmVersionEntry,
   MemoryMetrics,
   PinAssignment,
   RightSidebarTab,
@@ -79,15 +92,17 @@ function loadInitialProject(): FsmProject {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
-      const parsed = JSON.parse(saved) as FsmProject;
-      if (parsed && Array.isArray(parsed.nodes) && Array.isArray(parsed.transitions)) {
-        return parsed;
+      const parsed = JSON.parse(saved) as unknown;
+      const checked = validateImportedProject(parsed);
+      if (checked.ok) {
+        return checked.project;
       }
+      console.warn('[Workspace] Stored project failed validation; falling back to default:', checked.error);
     }
-  } catch {
-    // fallback to default
+  } catch (err) {
+    console.warn('[Workspace] Failed to load saved project from localStorage:', err);
   }
-  return DEFAULT_SENSORY_PIPELINE_PROJECT;
+  return safeCloneProject(DEFAULT_SENSORY_PIPELINE_PROJECT);
 }
 
 function downloadTextFile(filename: string, content: string) {
@@ -144,6 +159,16 @@ export default function App() {
   const [isFlashing, setIsFlashing] = useState<boolean>(false);
   const [compiledMetrics, setCompiledMetrics] = useState<MemoryMetrics | null>(null);
   const [matrixOpen, setMatrixOpen] = useState<boolean>(false);
+
+  // Version History & JSON Import
+  const [versions, setVersions] = useState<FsmVersionEntry[]>(loadVersionHistory);
+  const versionsRef = useRef<FsmVersionEntry[]>(versions);
+  const [versionsOpen, setVersionsOpen] = useState<boolean>(false);
+  const [versionStatus, setVersionStatus] = useState<{
+    tone: 'success' | 'error' | 'info';
+    text: string;
+  } | null>(null);
+  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   // Real Hardware Serial Port State (no dummy COM4)
   const [activePort, setActivePort] = useState<string>('');
@@ -212,7 +237,9 @@ export default function App() {
           setTelemetryConnected(true);
         }
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.warn('[Ports] Failed to query /api/ports:', err);
+      });
 
     const es = new EventSource('/api/stream');
     es.addEventListener('build-log', (ev) => {
@@ -225,8 +252,8 @@ export default function App() {
           parsed.line,
           parsed.stream === 'stderr' ? 'error' : 'normal'
         );
-      } catch {
-        // ignore malformed sse frame
+      } catch (err) {
+        console.warn('[SSE] Malformed build-log frame ignored:', err);
       }
     });
 
@@ -271,6 +298,42 @@ export default function App() {
       );
     },
     [commitProject]
+  );
+
+  const updateProject = useCallback(
+    (patch: Partial<FsmProject>) => {
+      commitProject((prev) => ({ ...prev, ...patch }), true);
+    },
+    [commitProject]
+  );
+
+  const handleNormalizePriorities = useCallback(
+    (sourceId: string) => {
+      commitProject((prev) => {
+        const outgoing = prev.transitions
+          .filter((t) => t.source === sourceId)
+          .sort((a, b) => {
+            if (Boolean(a.isDefault) !== Boolean(b.isDefault)) {
+              return a.isDefault ? 1 : -1;
+            }
+            return a.priority - b.priority;
+          });
+        const nextPrioById = new Map<string, number>();
+        outgoing.forEach((tr, idx) => {
+          nextPrioById.set(tr.id, idx + 1);
+        });
+        return {
+          ...prev,
+          transitions: prev.transitions.map((t) =>
+            nextPrioById.has(t.id)
+              ? { ...t, priority: nextPrioById.get(t.id)! }
+              : t
+          ),
+        };
+      });
+      appendBuildLog('[Canvas] Normalized outgoing transition priorities (1..N).', 'success');
+    },
+    [commitProject, appendBuildLog]
   );
 
   const updateTransition = useCallback(
@@ -547,9 +610,21 @@ export default function App() {
       }
       commitProject((prev) => ({
         ...prev,
-        nodes: prev.nodes.filter((n) => n.id !== selectedNodeId),
+        nodes: prev.nodes
+          .filter((n) => n.id !== selectedNodeId)
+          .map((n) => ({
+            ...n,
+            parentId: n.parentId === selectedNodeId ? undefined : n.parentId,
+            internalEntryTargetId:
+              n.internalEntryTargetId === selectedNodeId
+                ? undefined
+                : n.internalEntryTargetId,
+          })),
         transitions: prev.transitions.filter(
           (t) => t.source !== selectedNodeId && t.target !== selectedNodeId
+        ),
+        globalTransitions: prev.globalTransitions?.filter(
+          (g) => g.targetId !== selectedNodeId
         ),
         pins: prev.pins.filter((p) => p.stateId !== selectedNodeId),
       }));
@@ -559,11 +634,211 @@ export default function App() {
   }, [appendBuildLog, commitProject, project.nodes, project.transitions, selectedNodeId, selectedTransitionId]);
 
   const handleSaveProject = useCallback(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-    appendBuildLog(`[Workspace] Saved ${project.name} to localStorage.`, 'success');
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+      appendBuildLog(`[Workspace] Saved ${project.name} to localStorage.`, 'success');
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'unknown error';
+      console.error('[Workspace] Save failed:', err);
+      appendBuildLog(`[Workspace] Failed to save project: ${detail}`, 'error');
+    }
   }, [project, appendBuildLog]);
 
-  // Global IDE keyboard shortcuts (Undo / Redo / Delete / Save)
+  const mutateVersions = useCallback(
+    (updater: (prev: FsmVersionEntry[]) => FsmVersionEntry[]): boolean => {
+      const next = updater(versionsRef.current).slice(0, MAX_VERSION_ENTRIES);
+      const res = saveVersionHistory(next);
+      if (!res.ok) {
+        const errText = res.error ?? 'Failed to save versions.';
+        console.error('[Versions] Persistence failed:', errText);
+        setVersionStatus({ tone: 'error', text: errText });
+        appendBuildLog(`[Versions] ${errText}`, 'error');
+        return false;
+      }
+      versionsRef.current = next;
+      setVersions(next);
+      return true;
+    },
+    [appendBuildLog]
+  );
+
+  const handleSaveVersion = useCallback(
+    (label: string, note?: string): boolean => {
+      const entry = createVersionEntry(project, label, 'manual', note);
+      const ok = mutateVersions((prev) => [entry, ...prev]);
+      if (ok) {
+        const msg = `Saved version "${entry.label}" (${entry.stateCount} states, ${entry.transitionCount} trans).`;
+        setVersionStatus({ tone: 'success', text: msg });
+        appendBuildLog(`[Versions] ${msg}`, 'success');
+      }
+      return ok;
+    },
+    [project, mutateVersions, appendBuildLog]
+  );
+
+  const handleLoadVersion = useCallback(
+    (entry: FsmVersionEntry) => {
+      const validated = validateImportedProject(entry.project);
+      if (!validated.ok) {
+        const msg = `Snapshot "${entry.label}" rusak: ${validated.error}`;
+        setVersionStatus({ tone: 'error', text: msg });
+        appendBuildLog(`[Versions] ${msg}`, 'error');
+        return;
+      }
+      const nextProj = validated.project;
+      if (!projectsAreEqual(project, nextProj)) {
+        const backup = createVersionEntry(
+          project,
+          `Before loading "${entry.label}"`,
+          'auto-backup'
+        );
+        mutateVersions((prev) => [backup, ...prev]);
+      }
+
+      commitProject(() => nextProj);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(nextProj));
+      } catch (err) {
+        console.warn('[Versions] Could not persist loaded version to active slot:', err);
+        appendBuildLog(
+          '[Versions] Warning: loaded in memory, but browser storage is full.',
+          'warn'
+        );
+      }
+
+      const firstNode =
+        nextProj.nodes.find((n) => n.type !== 'entry') ?? nextProj.nodes[0];
+      setSelectedNodeId(firstNode?.id ?? null);
+      setSelectedTransitionId(null);
+      setSimCtx(null);
+      setIsSimulating(false);
+
+      const msg = `Loaded version "${entry.label}". (Ctrl+Z to undo)`;
+      setVersionStatus({ tone: 'success', text: msg });
+      appendBuildLog(`[Versions] ${msg}`, 'success');
+    },
+    [project, mutateVersions, commitProject, appendBuildLog]
+  );
+
+  const handleRenameVersion = useCallback(
+    (id: string, newLabel: string) => {
+      const ok = mutateVersions((prev) =>
+        prev.map((v) => (v.id === id ? { ...v, label: newLabel } : v))
+      );
+      if (ok) {
+        const msg = `Renamed version to "${newLabel}".`;
+        setVersionStatus({ tone: 'info', text: msg });
+        appendBuildLog(`[Versions] ${msg}`, 'normal');
+      }
+    },
+    [mutateVersions, appendBuildLog]
+  );
+
+  const handleDeleteVersion = useCallback(
+    (id: string) => {
+      const target = versions.find((v) => v.id === id);
+      const ok = mutateVersions((prev) => prev.filter((v) => v.id !== id));
+      if (ok) {
+        const msg = `Deleted version "${target?.label ?? id}".`;
+        setVersionStatus({ tone: 'info', text: msg });
+        appendBuildLog(`[Versions] ${msg}`, 'normal');
+      }
+    },
+    [versions, mutateVersions, appendBuildLog]
+  );
+
+  const handleExportVersion = useCallback((entry: FsmVersionEntry) => {
+    const filename = buildVersionFilename(entry.project.name, entry.label);
+    downloadTextFile(filename, JSON.stringify(entry.project, null, 2));
+    appendBuildLog(`[Versions] Exported "${entry.label}" as ${filename}.`, 'normal');
+  }, [appendBuildLog]);
+
+  const handleTriggerImportJson = useCallback(() => {
+    importInputRef.current?.click();
+  }, []);
+
+  const handleImportFileChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      if (file.size > MAX_IMPORT_FILE_BYTES) {
+        const msg = `File "${file.name}" terlalu besar (${(file.size / (1024 * 1024)).toFixed(1)} MB). Batas maksimum 5 MB.`;
+        setVersionStatus({ tone: 'error', text: msg });
+        appendBuildLog(`[Import] ${msg}`, 'error');
+        setBottomVisible(true);
+        return;
+      }
+
+      try {
+        const text = await file.text();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(text);
+        } catch (err) {
+          const msg = `File "${file.name}" bukan JSON yang valid (${err instanceof Error ? err.message : 'parse error'}).`;
+          setVersionStatus({ tone: 'error', text: msg });
+          appendBuildLog(`[Import] ${msg}`, 'error');
+          setBottomVisible(true);
+          return;
+        }
+
+        const result = validateImportedProject(parsed);
+        if (!result.ok) {
+          setVersionStatus({ tone: 'error', text: result.error });
+          appendBuildLog(`[Import] ${result.error}`, 'error');
+          setBottomVisible(true);
+          return;
+        }
+
+        const imported = result.project;
+        const additions: FsmVersionEntry[] = [
+          createVersionEntry(
+            imported,
+            `Imported: ${file.name.replace(/\.json$/i, '')}`,
+            'import'
+          ),
+        ];
+        if (!projectsAreEqual(project, imported)) {
+          additions.push(
+            createVersionEntry(project, 'Before JSON import', 'auto-backup')
+          );
+        }
+        mutateVersions((prev) => [...additions, ...prev]);
+
+        commitProject(() => imported);
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(imported));
+        } catch (err) {
+          console.warn('[Import] Could not persist imported project to active slot:', err);
+          appendBuildLog(
+            '[Import] Warning: imported in memory, but browser storage is full.',
+            'warn'
+          );
+        }
+
+        const firstNode =
+          imported.nodes.find((n) => n.type !== 'entry') ?? imported.nodes[0];
+        setSelectedNodeId(firstNode?.id ?? null);
+        setSelectedTransitionId(null);
+        setSimCtx(null);
+        setIsSimulating(false);
+
+        const msg = `Imported "${file.name}" (${imported.nodes.filter((n) => n.type !== 'entry').length} states).`;
+        setVersionStatus({ tone: 'success', text: msg });
+        appendBuildLog(`[Import] ${msg}`, 'success');
+      } catch (err) {
+        const msg = `Gagal membaca file "${file.name}": ${err instanceof Error ? err.message : 'unknown error'}`;
+        console.error('[Import] Read error:', err);
+        setVersionStatus({ tone: 'error', text: msg });
+        appendBuildLog(`[Import] ${msg}`, 'error');
+      }
+    },
+    [project, mutateVersions, commitProject, appendBuildLog]
+  );
+
+  // Global IDE keyboard shortcuts (Undo / Redo / Delete / Save / Versions)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -577,7 +852,12 @@ export default function App() {
       );
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        handleSaveProject();
+        if (e.shiftKey) {
+          setVersionStatus(null);
+          setVersionsOpen(true);
+        } else {
+          handleSaveProject();
+        }
         return;
       }
       if (inEditable) return;
@@ -612,24 +892,36 @@ export default function App() {
         body: JSON.stringify(project),
       });
       const data = (await res.json()) as {
-        ok: boolean;
-        errorsCount: number;
-        warningsCount: number;
+        ok?: boolean;
+        error?: string;
+        errorsCount?: number;
+        warningsCount?: number;
       };
+      if (!res.ok) {
+        setBottomTab('problems');
+        appendBuildLog(
+          `[Verify] Server error (HTTP ${res.status}): ${data.error ?? 'validation failed'}`,
+          'error'
+        );
+        return;
+      }
       if (data.ok) {
         appendBuildLog(
-          `[Verify] DRC & Teensy 4.1 Pin Validation PASSED (${data.warningsCount} warnings).`,
+          `[Verify] DRC & Teensy 4.1 Pin Validation PASSED (${data.warningsCount ?? 0} warnings).`,
           'success'
         );
       } else {
         setBottomTab('problems');
         appendBuildLog(
-          `[Verify] Found ${data.errorsCount} DRC error(s) and ${data.warningsCount} warning(s). Check Problems tab.`,
+          `[Verify] Found ${data.errorsCount ?? 0} DRC error(s) and ${data.warningsCount ?? 0} warning(s). Check Problems tab.`,
           'error'
         );
       }
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : 'network error';
+      console.error('[Verify] Request failed:', err);
       setBottomTab('problems');
+      appendBuildLog(`[Verify] Request failed: ${detail}`, 'error');
     }
   }, [project, appendBuildLog]);
 
@@ -656,14 +948,20 @@ export default function App() {
           body: JSON.stringify(project),
         });
         const data = (await res.json()) as {
-          ok: boolean;
+          ok?: boolean;
+          error?: string;
+          jobId?: string;
           compiler?: string;
           hexReady?: boolean;
           metrics?: MemoryMetrics;
         };
 
-        if (!data.ok) {
-          appendBuildLog('[Build] Teensyduino compilation failed. See errors above.', 'error');
+        if (!res.ok || !data.ok) {
+          const reason = data.error ?? 'Teensyduino compilation failed. See errors above.';
+          appendBuildLog(
+            `[Build]${data.jobId ? ` [${data.jobId}]` : ''} ${reason}`,
+            'error'
+          );
           setIsBuilding(false);
           return;
         }
@@ -804,10 +1102,27 @@ export default function App() {
               }
             }
           }
-        })().catch(() => {});
+        })().catch((err) => {
+          if (active) {
+            console.error('[WebSerial] Read stream interrupted:', err);
+            appendSerialLog(
+              `[WebSerial] Read stream disconnected: ${err instanceof Error ? err.message : 'unknown error'}`,
+              'warn'
+            );
+          }
+        });
       }
-    } catch {
-      appendSerialLog('[WebSerial] Port pairing cancelled.', 'warn');
+    } catch (err) {
+      const name = err instanceof Error ? err.name : '';
+      if (name === 'NotFoundError') {
+        appendSerialLog('[WebSerial] Port pairing cancelled.', 'warn');
+      } else {
+        console.error('[WebSerial] Connection failed:', err);
+        appendSerialLog(
+          `[WebSerial] Connection failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+          'error'
+        );
+      }
     }
   }, [project.baudRate, appendSerialLog]);
 
@@ -827,8 +1142,12 @@ export default function App() {
         try {
           const enc = new TextEncoder();
           await webSerialWriterRef.current.write(enc.encode(cmd + suffix));
-        } catch {
-          appendSerialLog('[WebSerial] Write failed — port closed.', 'error');
+        } catch (err) {
+          console.error('[WebSerial] Write failed:', err);
+          appendSerialLog(
+            `[WebSerial] Write failed — ${err instanceof Error ? err.message : 'port closed'}.`,
+            'error'
+          );
         }
       }
 
@@ -845,15 +1164,33 @@ export default function App() {
       setSimCtx((prev) => {
         const base = prev ?? createInitialSimContext(project);
         const nextVars = { ...base.vars };
-        const eqMatch = cmd.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
+        const nextQueue = [...(base.eventQueue ?? [])];
+        const trimmed = cmd.trim();
+        const eqMatch = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
         if (eqMatch) {
+          const key = eqMatch[1];
           const valRaw = eqMatch[2].trim();
-          nextVars[eqMatch[1]] =
-            valRaw === 'true' ? true : valRaw === 'false' ? false : Number(valRaw) || 0;
-        } else {
-          nextVars[cmd.trim()] = true;
+          const valLower = valRaw.toLowerCase();
+          if (key.toLowerCase() === 'event') {
+            nextQueue.push(valRaw);
+          } else if (valLower === 'true') {
+            nextVars[key] = true;
+          } else if (valLower === 'false') {
+            nextVars[key] = false;
+          } else {
+            const parsedNum = Number(valRaw);
+            nextVars[key] = Number.isFinite(parsedNum) ? parsedNum : 0;
+          }
+        } else if (/^EVT_[A-Za-z0-9_]+$/.test(trimmed)) {
+          nextQueue.push(trimmed);
+        } else if (trimmed) {
+          nextVars[trimmed] = true;
         }
-        const stepped = stepFsmSimulation(project, { ...base, vars: nextVars }, 10);
+        const stepped = stepFsmSimulation(
+          project,
+          { ...base, vars: nextVars, eventQueue: nextQueue },
+          10
+        );
         for (const entry of stepped.logs) {
           appendSerialLog(entry.text, entry.tone);
         }
@@ -864,11 +1201,12 @@ export default function App() {
   );
 
   const handleExportBundle = useCallback(
-    (kind: 'ino' | 'cpp' | 'header' | 'json' | 'hex') => {
+    (kind: 'ino' | 'cpp' | 'header' | 'class' | 'json' | 'hex') => {
       const base = project.name.replace(/\.fsm$/i, '');
       if (kind === 'ino') downloadTextFile(`${base}.ino`, codeBundle.ino);
       if (kind === 'cpp') downloadTextFile('statechart_generated.cpp', codeBundle.cpp);
       if (kind === 'header') downloadTextFile('pin_config.h', codeBundle.pinConfigH);
+      if (kind === 'class') downloadTextFile('fsm_class.h', codeBundle.cppClassH);
       if (kind === 'json')
         downloadTextFile(`${base}.fsm.json`, JSON.stringify(project, null, 2));
       if (kind === 'hex') {
@@ -920,6 +1258,16 @@ export default function App() {
         isBuilding={isBuilding}
         isFlashing={isFlashing}
         onSaveProject={handleSaveProject}
+        versionsCount={versions.length}
+        onOpenVersions={() => {
+          setVersionStatus(null);
+          setVersionsOpen(true);
+        }}
+        onImportJson={handleTriggerImportJson}
+        canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
+        onUndo={handleUndo}
+        onRedo={handleRedo}
         onToggleSimulate={() => {
           setIsSimulating((running) => {
             const next = !running;
@@ -944,12 +1292,20 @@ export default function App() {
         onAddState={() => addStateNode('normal')}
         onExportBundle={handleExportBundle}
         onResetProject={() => {
+          if (!projectsAreEqual(project, DEFAULT_SENSORY_PIPELINE_PROJECT)) {
+            const backup = createVersionEntry(project, 'Before Reset', 'auto-backup');
+            mutateVersions((prev) => [backup, ...prev]);
+          }
           localStorage.removeItem(STORAGE_KEY);
-          setProject(DEFAULT_SENSORY_PIPELINE_PROJECT);
+          commitProject(() => safeCloneProject(DEFAULT_SENSORY_PIPELINE_PROJECT));
           setSelectedNodeId('state_acquire');
           setSelectedTransitionId(null);
           setSimCtx(null);
           setIsSimulating(false);
+          appendBuildLog(
+            '[Workspace] Reset to sensory_pipeline.fsm (previous state backed up in Versions).',
+            'warn'
+          );
         }}
         onToggleBottomPanel={() => setBottomVisible((v) => !v)}
         onClearLogs={() => {
@@ -1011,8 +1367,8 @@ export default function App() {
                     try {
                       const parsed = JSON.parse(rawJson) as PaletteItem;
                       handleInsertPaletteItem(parsed, pos);
-                    } catch {
-                      // ignore
+                    } catch (err) {
+                      console.warn('[Canvas] Invalid palette drag payload ignored:', err);
                     }
                   }}
                 />
@@ -1043,7 +1399,7 @@ export default function App() {
               onTabChange={setBottomTab}
               baudRate={project.baudRate}
               onBaudRateChange={(baudRate) =>
-                setProject((prev) => ({ ...prev, baudRate }))
+                commitProject((prev) => ({ ...prev, baudRate }), true)
               }
               buildLogs={buildLogs}
               serialLogs={serialLogs}
@@ -1070,11 +1426,13 @@ export default function App() {
           selectedNode={selectedNode}
           selectedTransition={selectedTransition}
           problems={problems}
+          onUpdateProject={updateProject}
           onUpdateNode={updateNode}
           onUpdateTransition={updateTransition}
           onAddGuardTransition={handleAddGuardTransition}
+          onNormalizePriorities={handleNormalizePriorities}
           onDeleteTransition={(id) => {
-            setProject((prev) => ({
+            commitProject((prev) => ({
               ...prev,
               transitions: prev.transitions.filter((t) => t.id !== id),
             }));
@@ -1082,10 +1440,10 @@ export default function App() {
           }}
           onAddPin={(pin) => {
             const newPin: PinAssignment = { ...pin, id: `pin_${Date.now()}` };
-            setProject((prev) => ({ ...prev, pins: [...prev.pins, newPin] }));
+            commitProject((prev) => ({ ...prev, pins: [...prev.pins, newPin] }));
           }}
           onDeletePin={(pinId) =>
-            setProject((prev) => ({
+            commitProject((prev) => ({
               ...prev,
               pins: prev.pins.filter((p) => p.id !== pinId),
             }))
@@ -1140,6 +1498,28 @@ export default function App() {
           setSelectedTransitionId(trId);
           setRightTab('inspector');
         }}
+      />
+
+      <VersionHistoryModal
+        open={versionsOpen}
+        onClose={() => setVersionsOpen(false)}
+        project={project}
+        versions={versions}
+        statusMessage={versionStatus}
+        onSaveVersion={handleSaveVersion}
+        onLoadVersion={handleLoadVersion}
+        onRenameVersion={handleRenameVersion}
+        onDeleteVersion={handleDeleteVersion}
+        onExportVersion={handleExportVersion}
+        onImportJson={handleTriggerImportJson}
+      />
+
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        onChange={handleImportFileChange}
       />
       </div>
     </FluentProvider>

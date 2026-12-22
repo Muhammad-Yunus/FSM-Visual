@@ -9,21 +9,131 @@ import type {
 
 const VALID_CPP_IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+function stripCommentsAndStrings(code: string, keepStrings = false): string {
+  let out = '';
+  let i = 0;
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') {
+        inLineComment = false;
+        out += '\n';
+      }
+      i++;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        out += ' ';
+        i += 2;
+      } else {
+        if (ch === '\n') out += '\n';
+        i++;
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch === '\\') {
+        if (keepStrings) out += ch + (next ?? '');
+        i += 2;
+        continue;
+      }
+      if (ch === "'") inSingle = false;
+      if (keepStrings) out += ch;
+      i++;
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\') {
+        if (keepStrings) out += ch + (next ?? '');
+        i += 2;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      if (keepStrings) out += ch;
+      i++;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      inSingle = true;
+      if (keepStrings) out += ch;
+      else out += ' ';
+      i++;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      if (keepStrings) out += ch;
+      else out += ' ';
+      i++;
+      continue;
+    }
+
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
 function hasBalancedDelimiters(code: string): { balanced: boolean; error?: string } {
   const stack: string[] = [];
   const pairs: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
   let inSingle = false;
   let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
   let escaped = false;
 
   for (let i = 0; i < code.length; i++) {
     const ch = code[i];
+    const next = code[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i++;
+      }
+      continue;
+    }
     if (escaped) {
       escaped = false;
       continue;
     }
-    if (ch === '\\') {
+    if (ch === '\\' && (inSingle || inDouble)) {
       escaped = true;
+      continue;
+    }
+    if (!inSingle && !inDouble && ch === '/' && next === '/') {
+      inLineComment = true;
+      i++;
+      continue;
+    }
+    if (!inSingle && !inDouble && ch === '/' && next === '*') {
+      inBlockComment = true;
+      i++;
       continue;
     }
     if (ch === "'" && !inDouble) {
@@ -49,6 +159,9 @@ function hasBalancedDelimiters(code: string): { balanced: boolean; error?: strin
   if (inSingle || inDouble) {
     return { balanced: false, error: 'Unterminated string/char literal' };
   }
+  if (inBlockComment) {
+    return { balanced: false, error: 'Unterminated /* block comment */' };
+  }
   if (stack.length > 0) {
     return { balanced: false, error: `Unclosed '${stack[stack.length - 1]}'` };
   }
@@ -68,7 +181,7 @@ export function lintCppExpression(
         valid: false,
         severity: 'error',
         label: '⚠ Missing Guard',
-        detail: 'Guard expression cannot be empty',
+        detail: 'Guard expression cannot be empty (or enable "Default / else")',
       };
     }
     return {
@@ -88,8 +201,10 @@ export function lintCppExpression(
     };
   }
 
+  const codeOnly = stripCommentsAndStrings(trimmed, false);
+
   if (kind === 'guard') {
-    if (trimmed.includes(';')) {
+    if (codeOnly.includes(';')) {
       return {
         valid: false,
         severity: 'error',
@@ -97,7 +212,7 @@ export function lintCppExpression(
         detail: 'Semicolons are not allowed in boolean guard expressions',
       };
     }
-    if (/(^|[^=!<>])=([^=]|$)/.test(trimmed)) {
+    if (/(^|[^=!<>])=([^=]|$)/.test(codeOnly)) {
       return {
         valid: false,
         severity: 'error',
@@ -106,40 +221,50 @@ export function lintCppExpression(
       };
     }
   } else {
-    // Action routine: non-empty statements must end with semicolon or brace
-    const lines = trimmed
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l.length > 0 && !l.startsWith('//'));
-    for (const line of lines) {
-      if (!line.endsWith(';') && !line.endsWith('{') && !line.endsWith('}')) {
-        return {
-          valid: false,
-          severity: 'error',
-          label: '⚠ Syntax Error',
-          detail: `Missing ';' at end of statement: "${line}"`,
-        };
-      }
+    // Action routine: strip comments first so inline `foo(); // note` and multi-line calls pass cleanly!
+    const strippedKeepStr = stripCommentsAndStrings(trimmed, true);
+    const compacted = strippedKeepStr.replace(/\s+/g, ' ').trim();
+    if (
+      compacted &&
+      !compacted.startsWith('#') &&
+      !compacted.endsWith(';') &&
+      !compacted.endsWith('}') &&
+      !compacted.endsWith('{') &&
+      !compacted.endsWith(':')
+    ) {
+      return {
+        valid: false,
+        severity: 'error',
+        label: '⚠ Syntax Error',
+        detail: 'Action block should end with ";", "{", or "}"',
+      };
     }
   }
 
   // Heap allocation ban (DRC-009)
-  if (/\b(malloc|calloc|realloc|free|new\s+[A-Za-z_]|String\s*\()/.test(trimmed)) {
+  if (/\b(malloc|calloc|realloc|free|new\s+[A-Za-z_]|String\s*\()/.test(codeOnly)) {
     return {
       valid: false,
       severity: 'error',
       label: '⚠ Heap Allocation Forbidden',
-      detail: 'Dynamic heap allocation (malloc/new/String) is disallowed for deterministic Teensy 4.1 execution',
+      detail:
+        'Dynamic heap allocation (malloc/new/String) is disallowed for deterministic Teensy 4.1 execution',
     };
   }
 
-  // ISR safety check (PIN-005)
-  if (isIsrState && /\b(delay|delayMicroseconds|Serial\.print|Serial\.println|yield)\s*\(/.test(trimmed)) {
+  // Expanded ISR safety check (PIN-005)
+  if (
+    isIsrState &&
+    /\b(delay|delayMicroseconds|Serial\.print|Serial\.println|yield|Wire[12]?\.|SD\.|myfs\.|analogRead)\s*/.test(
+      codeOnly
+    )
+  ) {
     return {
       valid: false,
       severity: 'error',
       label: '⚠ ISR Violation',
-      detail: 'Blocking calls (delay / Serial.print) are forbidden inside ISR states; set volatile flags instead',
+      detail:
+        'Blocking/bus calls (delay, Serial.print, Wire, SD, LittleFS, analogRead) are unsafe inside ISR context; push an event or set a volatile flag instead',
     };
   }
 
@@ -157,7 +282,7 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
     nodeMap.set(n.id, n);
   }
 
-  // DRC-001: Missing Entry Point (exactly ONE Entry Point connecting to an initial state)
+  // DRC-001: Missing or Duplicate Entry Point
   const entryNodes = project.nodes.filter((n) => n.type === 'entry');
   if (entryNodes.length !== 1) {
     problems.push({
@@ -186,17 +311,44 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
     }
   }
 
-  // DRC-002: Unreachable States (BFS from Entry Point)
+  // DRC-002: Unreachable States (BFS from Entry Point + global transitions + composite internal entry)
   if (entryNodes.length >= 1) {
     const reachable = new Set<string>();
     const queue = [entryNodes[0].id];
     reachable.add(entryNodes[0].id);
+    for (const gt of project.globalTransitions ?? []) {
+      if (gt.enabled && nodeMap.has(gt.targetId) && !reachable.has(gt.targetId)) {
+        reachable.add(gt.targetId);
+        queue.push(gt.targetId);
+      }
+    }
     while (queue.length > 0) {
       const curr = queue.shift()!;
+      const currNode = nodeMap.get(curr);
+      if (
+        currNode?.type === 'composite' &&
+        currNode.internalEntryTargetId &&
+        nodeMap.has(currNode.internalEntryTargetId) &&
+        !reachable.has(currNode.internalEntryTargetId)
+      ) {
+        reachable.add(currNode.internalEntryTargetId);
+        queue.push(currNode.internalEntryTargetId);
+      }
       for (const tr of project.transitions) {
         if (tr.source === curr && !reachable.has(tr.target)) {
           reachable.add(tr.target);
           queue.push(tr.target);
+        }
+      }
+    }
+    // Propagate reachability upward: if a child state is reachable, its composite ancestors are active too
+    let propagated = true;
+    while (propagated) {
+      propagated = false;
+      for (const node of project.nodes) {
+        if (reachable.has(node.id) && node.parentId && nodeMap.has(node.parentId) && !reachable.has(node.parentId)) {
+          reachable.add(node.parentId);
+          propagated = true;
         }
       }
     }
@@ -207,7 +359,7 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
           code: 'DRC-002',
           severity: 'error',
           title: `Unreachable State: ${node.name}`,
-          message: `State '${node.name}' has no directed path from the Entry Point.`,
+          message: `State '${node.name}' has no directed path from Entry Point, Composite sub-entry, or Global Transitions.`,
           targetType: 'state',
           targetId: node.id,
         });
@@ -215,13 +367,16 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
     }
   }
 
-  // DRC-003: Dead-End / Trap State (skip entry, fault, history)
+  // DRC-003: Dead-End / Trap State (skip entry, fault, history, and children of composite states that have parent exits)
   for (const node of project.nodes) {
     if (node.type === 'entry' || node.type === 'fault' || node.type === 'history') continue;
     const outgoing = project.transitions.filter(
       (t) => t.source === node.id && t.target !== node.id
     );
-    if (outgoing.length === 0) {
+    const parentHasExit =
+      Boolean(node.parentId) &&
+      project.transitions.some((t) => t.source === node.parentId && t.target !== node.parentId);
+    if (outgoing.length === 0 && !parentHasExit) {
       problems.push({
         id: `drc-003-${node.id}`,
         code: 'DRC-003',
@@ -244,16 +399,41 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
     }
   }
 
-  // DRC-004 & DRC-005 & DRC-007: Per-state outgoing transitions
+  // DRC-004, DRC-005, DRC-007, DRC-009: Per-state outgoing transitions
   for (const node of project.nodes) {
     const outgoing = project.transitions.filter((t) => t.source === node.id);
-
-    // DRC-004: Duplicate guard or identical priority without ordering
     const seenGuards = new Map<string, FsmTransition>();
     const seenPriorities = new Map<number, FsmTransition>();
+    let defaultCount = 0;
+
     for (const tr of outgoing) {
       const normalizedGuard = tr.guard.trim();
-      if (node.type !== 'entry' && normalizedGuard) {
+
+      if (tr.isDefault) {
+        defaultCount++;
+        if (node.type === 'composite') {
+          problems.push({
+            id: `drc-004-comp-default-${tr.id}`,
+            code: 'DRC-004',
+            severity: 'warning',
+            title: `Default Branch on Composite Parent ${node.name}`,
+            message: `Default (else) transitions on composite parent '${node.name}' are ignored during child preemption so child states are not shadowed.`,
+            targetType: 'transition',
+            targetId: tr.id,
+          });
+        }
+        if (defaultCount > 1) {
+          problems.push({
+            id: `drc-004-default-${tr.id}`,
+            code: 'DRC-004',
+            severity: 'error',
+            title: `Multiple Default Branches in ${node.name}`,
+            message: `State '${node.name}' has more than one default (else) transition.`,
+            targetType: 'transition',
+            targetId: tr.id,
+          });
+        }
+      } else if (node.type !== 'entry' && normalizedGuard) {
         const dup = seenGuards.get(normalizedGuard);
         if (dup) {
           problems.push({
@@ -270,15 +450,15 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
         }
       }
 
-      if (outgoing.length > 1) {
+      if (outgoing.length > 1 && !tr.isDefault) {
         const dupPrio = seenPriorities.get(tr.priority);
         if (dupPrio) {
           problems.push({
             id: `drc-004-prio-${tr.id}`,
             code: 'DRC-004',
-            severity: 'error',
+            severity: 'warning',
             title: `Equal Transition Priority in ${node.name}`,
-            message: `Outgoing transitions from '${node.name}' share priority ${tr.priority} without deterministic ordering.`,
+            message: `Outgoing transitions from '${node.name}' share priority ${tr.priority}. Reorder priorities in Inspector for explicit evaluation order.`,
             targetType: 'transition',
             targetId: tr.id,
           });
@@ -287,40 +467,34 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
         }
       }
 
-      // DRC-005: Missing Guard Condition (except Entry -> initial)
-      if (node.type !== 'entry' && tr.kind !== 'entry' && !normalizedGuard) {
+      // DRC-005: Missing Guard Condition (except Entry and Default/else branches)
+      if (node.type !== 'entry' && tr.kind !== 'entry' && !tr.isDefault && !normalizedGuard) {
         problems.push({
           id: `drc-005-${tr.id}`,
           code: 'DRC-005',
           severity: 'error',
           title: `Missing Guard on Transition from ${node.name}`,
-          message: `Transition to '${nodeMap.get(tr.target)?.name ?? tr.target}' requires a non-empty C++ guard expression.`,
+          message: `Transition to '${nodeMap.get(tr.target)?.name ?? tr.target}' requires a guard expression or "Default (else)".`,
           targetType: 'transition',
           targetId: tr.id,
         });
       }
 
-      // DRC-007: Infinite unyielding self-loop
-      if (tr.source === tr.target) {
-        const hasTimerOrEvent =
-          /(Timer|micros|millis|interval|flag|complete|ready|isr|edge|dma|packet)/i.test(
-            normalizedGuard
-          );
-        if (!normalizedGuard || normalizedGuard === 'true' || !hasTimerOrEvent) {
-          problems.push({
-            id: `drc-007-${tr.id}`,
-            code: 'DRC-007',
-            severity: 'warning',
-            title: `Unyielding Self-Loop in ${node.name}`,
-            message: `Self-loop guard '${normalizedGuard || 'empty'}' lacks a timer/event condition and may starve loop().`,
-            targetType: 'transition',
-            targetId: tr.id,
-          });
-        }
+      // DRC-007: Only warn on literally unconditional (`true` or empty) self-loops
+      if (tr.source === tr.target && (!normalizedGuard || normalizedGuard === 'true')) {
+        problems.push({
+          id: `drc-007-${tr.id}`,
+          code: 'DRC-007',
+          severity: 'warning',
+          title: `Unconditional Self-Loop in ${node.name}`,
+          message: `Self-loop guard '${normalizedGuard || 'empty'}' always fires and has no terminating condition.`,
+          targetType: 'transition',
+          targetId: tr.id,
+        });
       }
 
       // DRC-009 on transition guard
-      if (node.type !== 'entry' && normalizedGuard) {
+      if (node.type !== 'entry' && !tr.isDefault && normalizedGuard) {
         const lint = lintCppExpression(normalizedGuard, 'guard', false);
         if (!lint.valid) {
           problems.push({
@@ -334,10 +508,26 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
           });
         }
       }
+
+      // DRC-009 on Mealy transition action
+      if (tr.action && tr.action.trim()) {
+        const lint = lintCppExpression(tr.action, 'action', false);
+        if (!lint.valid) {
+          problems.push({
+            id: `drc-009-act-${tr.id}`,
+            code: 'DRC-009',
+            severity: 'error',
+            title: `Transition Action Lint Error (${node.name})`,
+            message: lint.detail ?? 'Invalid C++ transition action.',
+            targetType: 'transition',
+            targetId: tr.id,
+          });
+        }
+      }
     }
   }
 
-  // DRC-006: Unique valid C++ State Name
+  // DRC-006: Unique valid C++ State Name & DRC-008: Composite / HSM Cycle Checks
   const nameCounts = new Map<string, number>();
   for (const node of project.nodes) {
     if (node.type === 'entry') continue;
@@ -367,7 +557,6 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
       });
     }
 
-    // DRC-008: Orphan Composite Sub-State
     if (node.type === 'composite' && !node.internalEntryTargetId) {
       problems.push({
         id: `drc-008-${node.id}`,
@@ -380,7 +569,28 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
       });
     }
 
-    // DRC-009 & PIN-005 on Action Routines
+    if (node.parentId) {
+      const seen = new Set<string>([node.id]);
+      let curr: FsmStateNode | undefined = node;
+      while (curr?.parentId) {
+        if (seen.has(curr.parentId)) {
+          problems.push({
+            id: `drc-008-cycle-${node.id}`,
+            code: 'DRC-008',
+            severity: 'error',
+            title: `Circular Composite Hierarchy: ${node.name}`,
+            message: `State '${node.name}' has a circular parentId reference.`,
+            targetType: 'state',
+            targetId: node.id,
+          });
+          break;
+        }
+        seen.add(curr.parentId);
+        curr = nodeMap.get(curr.parentId);
+      }
+    }
+
+    // Action Routine checks (DRC-009 & PIN-005)
     const isIsr = node.type === 'isr';
     for (const [hookName, code] of [
       ['On Entry', node.onEntry],
@@ -401,6 +611,170 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
           targetId: node.id,
         });
       }
+    }
+  }
+
+  // Validate Global Transitions
+  for (const gt of project.globalTransitions ?? []) {
+    if (!gt.enabled) continue;
+    if (!nodeMap.has(gt.targetId)) {
+      problems.push({
+        id: `drc-gt-target-${gt.id}`,
+        code: 'DRC-005',
+        severity: 'error',
+        title: 'Global Transition Missing Target',
+        message: 'An enabled global transition points to a non-existent state.',
+        targetType: 'project',
+      });
+    }
+    const gLint = lintCppExpression(gt.guard, 'guard', false);
+    if (!gLint.valid) {
+      problems.push({
+        id: `drc-gt-guard-${gt.id}`,
+        code: 'DRC-009',
+        severity: 'error',
+        title: `Global Transition Guard Error (${gt.label || gt.id})`,
+        message: gLint.detail ?? 'Invalid C++ guard in global transition.',
+        targetType: 'project',
+      });
+    }
+    if (gt.action?.trim()) {
+      const aLint = lintCppExpression(gt.action, 'action', false);
+      if (!aLint.valid) {
+        problems.push({
+          id: `drc-gt-act-${gt.id}`,
+          code: 'DRC-009',
+          severity: 'error',
+          title: `Global Transition Action Error (${gt.label || gt.id})`,
+          message: aLint.detail ?? 'Invalid C++ action in global transition.',
+          targetType: 'project',
+        });
+      }
+    }
+  }
+
+  // Validate Typed Context Variables
+  const varNames = new Set<string>();
+  for (const v of project.variables ?? []) {
+    if (!VALID_CPP_IDENT.test(v.name.trim())) {
+      problems.push({
+        id: `drc-var-ident-${v.id}`,
+        code: 'DRC-006',
+        severity: 'error',
+        title: `Invalid Variable Name: "${v.name}"`,
+        message: 'Variable names must be valid C++ identifiers.',
+        targetType: 'project',
+      });
+    } else if (varNames.has(v.name.trim())) {
+      problems.push({
+        id: `drc-var-dup-${v.id}`,
+        code: 'DRC-006',
+        severity: 'error',
+        title: `Duplicate Variable Name: ${v.name}`,
+        message: `Variable '${v.name}' is declared more than once.`,
+        targetType: 'project',
+      });
+    } else {
+      varNames.add(v.name.trim());
+    }
+    if (
+      v.arraySize !== undefined &&
+      (!Number.isFinite(v.arraySize) || v.arraySize < 0 || v.arraySize > 65536)
+    ) {
+      problems.push({
+        id: `drc-var-arr-${v.id}`,
+        code: 'PIN-004',
+        severity: 'error',
+        title: `Invalid Array Size: ${v.name}`,
+        message: `Variable '${v.name}' arraySize must be between 0 and 65536.`,
+        targetType: 'project',
+      });
+    }
+  }
+
+  // Validate Global Hardware Interrupt Sources
+  const enabledInterrupts = (project.interrupts ?? []).filter((it) => it.enabled);
+  const pitSources = enabledInterrupts.filter((it) => it.sourceType === 'pit');
+  const totalPitCount =
+    pitSources.length +
+    (project.nodes.some((n) => n.peripheralTag === 'INTERVAL_TIMER') ? 1 : 0);
+  if (totalPitCount > 4) {
+    problems.push({
+      id: 'pin-003-pit-limit',
+      code: 'PIN-003',
+      severity: 'error',
+      title: 'IntervalTimer (PIT) Limit Exceeded',
+      message: `Teensy 4.1 provides 4 hardware PIT timers, but ${totalPitCount} are configured.`,
+      targetType: 'project',
+    });
+  }
+  const intNames = new Set<string>();
+  for (const it of enabledInterrupts) {
+    if (!VALID_CPP_IDENT.test(it.name.trim())) {
+      problems.push({
+        id: `pin-int-name-${it.id}`,
+        code: 'DRC-006',
+        severity: 'error',
+        title: `Invalid Interrupt Name: "${it.name}"`,
+        message: 'Interrupt source names must be valid C++ identifiers.',
+        targetType: 'project',
+      });
+    } else if (intNames.has(it.name.trim())) {
+      problems.push({
+        id: `pin-int-dup-${it.id}`,
+        code: 'DRC-006',
+        severity: 'error',
+        title: `Duplicate Interrupt Name: ${it.name}`,
+        message: `Interrupt source '${it.name}' is already declared.`,
+        targetType: 'project',
+      });
+    } else {
+      intNames.add(it.name.trim());
+    }
+    if (it.sourceType === 'gpio') {
+      const spec = it.pinNumber ? findPinSpec(it.pinNumber) : undefined;
+      if (!spec || spec.numericPin === null) {
+        problems.push({
+          id: `pin-int-pin-${it.id}`,
+          code: 'PIN-002',
+          severity: 'error',
+          title: `Invalid GPIO Interrupt Pin (${it.name})`,
+          message: `Interrupt '${it.name}' requires a valid numeric Teensy 4.1 pin (0–41).`,
+          targetType: 'project',
+        });
+      }
+    }
+  }
+
+  // PIN-001: Cross-check GPIO interrupt pins against each other and allocated pins
+  const isrPinOwners = new Map<string, string[]>();
+  for (const it of enabledInterrupts) {
+    if (it.sourceType !== 'gpio' || !it.pinNumber) continue;
+    const spec = findPinSpec(it.pinNumber);
+    if (!spec) continue;
+    const key = spec.pinKey.toUpperCase();
+    const list = isrPinOwners.get(key) ?? [];
+    list.push(`ISR ${it.name}`);
+    isrPinOwners.set(key, list);
+  }
+  for (const pin of project.pins) {
+    const spec = findPinSpec(pin.pinNumber);
+    if (!spec) continue;
+    const key = spec.pinKey.toUpperCase();
+    if (isrPinOwners.has(key)) {
+      isrPinOwners.get(key)!.push(`${pin.name} (${pin.stateName})`);
+    }
+  }
+  for (const [pinKey, owners] of isrPinOwners.entries()) {
+    if (owners.length > 1) {
+      problems.push({
+        id: `pin-001-isr-${pinKey}`,
+        code: 'PIN-001',
+        severity: 'error',
+        title: `GPIO Interrupt Pin Conflict on ${pinKey}`,
+        message: `Physical pin ${pinKey} is shared by: ${owners.join(', ')}.`,
+        targetType: 'pin',
+      });
     }
   }
 
@@ -428,7 +802,6 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
       i2cPins.add(String(spec.numericPin));
     }
 
-    // PIN-002: Capability Mismatch
     if (!spec) {
       problems.push({
         id: `pin-002-unknown-${pin.id}`,
@@ -478,13 +851,62 @@ export function validateFsmProject(project: FsmProject): DrcProblem[] {
       });
     }
 
+    if (category === 'spi' && !spec.spiBus) {
+      problems.push({
+        id: `pin-002-spi-${pin.id}`,
+        code: 'PIN-002',
+        severity: 'warning',
+        title: `Non-Standard SPI Pin ${pin.pinNumber}`,
+        message: `Pin ${pin.pinNumber} is not a default Teensy 4.1 SPI0 (10–13) or SPI1 (0/1/26/27) pin.`,
+        targetType: 'pin',
+        targetId: pin.id,
+      });
+    }
+
+    if (category === 'uart' && !spec.uartBus) {
+      problems.push({
+        id: `pin-002-uart-${pin.id}`,
+        code: 'PIN-002',
+        severity: 'error',
+        title: `Invalid UART Pin ${pin.pinNumber}`,
+        message: `Pin ${pin.pinNumber} is not a hardware Serial1–Serial8 RX/TX pin on Teensy 4.1.`,
+        targetType: 'pin',
+        targetId: pin.id,
+      });
+    }
+
+    if (category === 'can' && !spec.canBus) {
+      problems.push({
+        id: `pin-002-can-${pin.id}`,
+        code: 'PIN-002',
+        severity: 'error',
+        title: `Invalid FlexCAN Pin ${pin.pinNumber}`,
+        message: `Teensy 4.1 FlexCAN pins are CAN1 (22/23), CAN2 (0/1), and CAN3 (30/31).`,
+        targetType: 'pin',
+        targetId: pin.id,
+      });
+    }
+
+    if (category === 'qdec' && !spec.qdecCapable) {
+      problems.push({
+        id: `pin-002-qdec-${pin.id}`,
+        code: 'PIN-002',
+        severity: 'warning',
+        title: `Non-XBAR QuadEncoder Pin ${pin.pinNumber}`,
+        message: `Hardware QuadEncoder requires XBAR-capable pins (0–5, 7, 8, 30, 31, 33, 36, 37).`,
+        targetType: 'pin',
+        targetId: pin.id,
+      });
+    }
+
     if (category === 'sdio' && spec.pinKey !== 'SDIO') {
       problems.push({
         id: `pin-002-sdio-${pin.id}`,
         code: 'PIN-002',
         severity: 'error',
         title: `SDIO Slot Mismatch on Pin ${pin.pinNumber}`,
-        message: 'Teensy 4.1 high-speed 4-bit SDIO uses the dedicated onboard microSD slot (pin SDIO).',
+        message:
+          'Teensy 4.1 high-speed 4-bit SDIO uses the dedicated onboard microSD slot (pin SDIO).',
         targetType: 'pin',
         targetId: pin.id,
       });

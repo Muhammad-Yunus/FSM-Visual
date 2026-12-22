@@ -41,6 +41,7 @@ interface StateNodeData extends Record<string, unknown> {
   isActiveSim: boolean;
   activeElapsedMs: number;
   hasDrcError: boolean;
+  parentName?: string;
 }
 
 const EntryNodeComponent: React.FC<NodeProps> = ({ selected }) => {
@@ -63,7 +64,7 @@ const EntryNodeComponent: React.FC<NodeProps> = ({ selected }) => {
 };
 
 const StateCardNodeComponent: React.FC<NodeProps> = ({ data, selected }) => {
-  const { fsmNode, isActiveSim, activeElapsedMs, hasDrcError } =
+  const { fsmNode, isActiveSim, activeElapsedMs, hasDrcError, parentName } =
     data as StateNodeData;
 
   const isFault = fsmNode.type === 'fault';
@@ -209,6 +210,16 @@ const StateCardNodeComponent: React.FC<NodeProps> = ({ data, selected }) => {
         )}
         {isFault && <Warning16Regular className="text-[#D13438] w-3.5 h-3.5 shrink-0" />}
       </div>
+
+      {/* HSM Parent Composite Tag */}
+      {parentName && (
+        <div
+          className="mt-0.5 text-[8.5px] text-[#008272] font-mono-code truncate"
+          title={`Child of composite state ${parentName}`}
+        >
+          ↳ in {parentName}
+        </div>
+      )}
 
       {/* Timer hook line when configured */}
       {!isFault && fsmNode.timerHook && fsmNode.timerHook !== 'none' && (
@@ -489,8 +500,11 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
     fallbackMidY = ly;
   }
 
-  const labelText =
-    tr?.pillLabel || (tr?.guard ? `[${tr.guard}]` : '');
+  const hasMealyAction = Boolean(tr?.action?.trim());
+  const baseLabel = tr?.isDefault
+    ? '[else]'
+    : tr?.pillLabel || (tr?.guard ? `[${tr.guard}]` : '');
+  const labelText = baseLabel;
 
   const [arrowMeta, setArrowMeta] = useState<MidArrowMeta>(
     forcedMid ?? {
@@ -628,9 +642,19 @@ const TransitionEdgeComponent: React.FC<EdgeProps> = ({
               color: pillText,
               zIndex: 20,
             }}
+            title={
+              hasMealyAction
+                ? `${labelText} / ${tr?.action?.trim()}`
+                : tr?.isDefault
+                ? 'Default fallback branch (else)'
+                : labelText
+            }
             className="px-1.5 py-[1px] rounded-[4px] border text-[9.5px] font-mono-code shadow-2xs cursor-pointer hover:brightness-95 whitespace-nowrap"
           >
-            {labelText}
+            <span>{labelText}</span>
+            {hasMealyAction && (
+              <span className="ml-1 text-[#008272] font-semibold">/ fx</span>
+            )}
           </div>
         </EdgeLabelRenderer>
       )}
@@ -857,9 +881,10 @@ const StatechartCanvasInner: React.FC<StatechartCanvasInnerProps> = ({
           isActiveSim: n.id === activeSimStateId,
           activeElapsedMs,
           hasDrcError: errorTargets.has(n.id),
+          parentName: n.parentId ? nodeMap.get(n.parentId)?.name : undefined,
         },
       })),
-    [fsmNodes, selectedNodeId, activeSimStateId, activeElapsedMs, errorTargets]
+    [fsmNodes, nodeMap, selectedNodeId, activeSimStateId, activeElapsedMs, errorTargets]
   );
 
   const rfEdges = useMemo(

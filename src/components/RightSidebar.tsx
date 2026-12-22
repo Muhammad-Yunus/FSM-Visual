@@ -28,6 +28,7 @@ import type {
   PinAssignment,
   RightSidebarTab,
 } from '../types/fsm.ts';
+import { FsmConfigPanel } from './FsmConfigPanel.tsx';
 import { MiniCodeCard } from './MiniCodeCard.tsx';
 
 interface RightSidebarProps {
@@ -37,8 +38,10 @@ interface RightSidebarProps {
   selectedNode: FsmStateNode | null;
   selectedTransition: FsmTransition | null;
   problems: DrcProblem[];
+  onUpdateProject: (patch: Partial<FsmProject>) => void;
   onUpdateNode: (nodeId: string, patch: Partial<FsmStateNode>) => void;
   onUpdateTransition: (transitionId: string, patch: Partial<FsmTransition>) => void;
+  onNormalizePriorities: (sourceId: string) => void;
   onAddGuardTransition: (sourceId: string) => void;
   onDeleteTransition: (transitionId: string) => void;
   onAddPin: (pin: Omit<PinAssignment, 'id'>) => void;
@@ -54,8 +57,10 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
   selectedNode,
   selectedTransition,
   problems,
+  onUpdateProject,
   onUpdateNode,
   onUpdateTransition,
+  onNormalizePriorities,
   onAddGuardTransition,
   onDeleteTransition,
   onAddPin,
@@ -176,21 +181,38 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
           <button
             type="button"
             role="tab"
+            aria-selected={activeTab === 'config'}
+            onClick={() => onTabChange('config')}
+            title="Context Variables, Global Transitions, Interrupts, Hooks & Watchdog"
+            className={`pb-2 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'config'
+                ? 'border-[#008272] text-[#008272] font-semibold'
+                : 'border-transparent text-[#616161] hover:text-[#242424]'
+            }`}
+          >
+            Config
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeTab === 'pins'}
             onClick={() => onTabChange('pins')}
+            title="Board Pin Mapping"
             className={`pb-2 text-[12.5px] font-medium border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === 'pins'
                 ? 'border-[#008272] text-[#008272] font-semibold'
                 : 'border-transparent text-[#616161] hover:text-[#242424]'
             }`}
           >
-            Board Pin Mapping
+            Pin Map
           </button>
         </div>
       </div>
 
-      {/* TAB 1: INSPECTOR */}
-      {activeTab === 'inspector' ? (
+      {/* TAB: CONFIG (Variables, Global Transitions, ISR/Event Queue, Hooks, WDT) */}
+      {activeTab === 'config' ? (
+        <FsmConfigPanel project={project} onUpdateProject={onUpdateProject} />
+      ) : activeTab === 'inspector' ? (
         <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3.5">
           {selectedTransition ? (
             <div className="space-y-3">
@@ -235,15 +257,53 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                   />
                 </label>
               </div>
+              <div className="flex items-center justify-between gap-2 text-[12px]">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-[#424242]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(selectedTransition.isDefault)}
+                    onChange={(e) =>
+                      onUpdateTransition(selectedTransition.id, {
+                        isDefault: e.target.checked,
+                        pillLabel: e.target.checked
+                          ? '[else]'
+                          : selectedTransition.guard
+                          ? `[${selectedTransition.guard.slice(0, 22)}]`
+                          : '',
+                      })
+                    }
+                  />
+                  <span>Default fallback (<code>else</code>)</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onNormalizePriorities(selectedTransition.source)}
+                  title="Auto-number outgoing transition priorities 1..N"
+                  className="px-2 py-0.5 rounded-[4px] border border-[#D1D1D1] bg-white hover:bg-[#F5F5F5] text-[10.5px] text-[#424242] cursor-pointer"
+                >
+                  Auto 1..N
+                </button>
+              </div>
+              {!selectedTransition.isDefault && (
+                <MiniCodeCard
+                  title="Guard Expression (C++)"
+                  value={selectedTransition.guard}
+                  kind="guard"
+                  onChange={(guard) =>
+                    onUpdateTransition(selectedTransition.id, {
+                      guard,
+                      pillLabel: guard ? `[${guard.slice(0, 22)}]` : '',
+                    })
+                  }
+                />
+              )}
               <MiniCodeCard
-                title="Guard Expression (C++)"
-                value={selectedTransition.guard}
-                kind="guard"
-                onChange={(guard) =>
-                  onUpdateTransition(selectedTransition.id, {
-                    guard,
-                    pillLabel: guard ? `[${guard.slice(0, 22)}]` : '',
-                  })
+                title="Transition Action / Mealy Effect (C++)"
+                value={selectedTransition.action ?? ''}
+                kind="action"
+                placeholder="// runs after onExit and before onEnter"
+                onChange={(action) =>
+                  onUpdateTransition(selectedTransition.id, { action })
                 }
               />
               {selectedTransition.kind !== 'entry' && (
@@ -345,6 +405,83 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
                       className="flex-1 h-[26px] px-2 rounded-[4px] border border-[#D1D1D1] bg-white text-[#242424] text-[11.5px] focus:outline-none focus:border-[#008272]"
                     />
                   </div>
+                  {activeNode.type !== 'entry' && (
+                    <div className="flex items-center gap-2">
+                      <span className="w-[82px] text-[#616161] shrink-0">Parent HSM</span>
+                      <select
+                        value={activeNode.parentId ?? ''}
+                        onChange={(e) =>
+                          onUpdateNode(activeNode.id, {
+                            parentId: e.target.value || undefined,
+                          })
+                        }
+                        className="flex-1 h-[26px] px-1.5 rounded-[4px] border border-[#D1D1D1] bg-white font-mono-code text-[11.5px]"
+                      >
+                        <option value="">None (top-level)</option>
+                        {project.nodes
+                          .filter((n) => n.type === 'composite' && n.id !== activeNode.id)
+                          .map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.name}
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
+                  {activeNode.peripheralTag === 'INTERVAL_TIMER' && (
+                    <div className="flex items-center gap-2">
+                      <span className="w-[82px] text-[#616161] shrink-0">PIT Period</span>
+                      <input
+                        type="number"
+                        min={10}
+                        step={100}
+                        value={activeNode.pitPeriodUs ?? 1000}
+                        onChange={(e) =>
+                          onUpdateNode(activeNode.id, {
+                            pitPeriodUs: Math.max(10, Number(e.target.value) || 1000),
+                          })
+                        }
+                        className="flex-1 h-[26px] px-2 rounded-[4px] border border-[#D1D1D1] bg-white font-mono-code text-[11.5px]"
+                      />
+                      <span className="text-[#616161] text-[11px]">µs</span>
+                    </div>
+                  )}
+                  {activeNode.type !== 'entry' && (
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[#616161] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={activeNode.dmaEnabled}
+                          onChange={(e) =>
+                            onUpdateNode(activeNode.id, {
+                              dmaEnabled: e.target.checked,
+                              dmaBufferBytes: e.target.checked
+                                ? activeNode.dmaBufferBytes || 2048
+                                : 0,
+                            })
+                          }
+                        />
+                        <span>DMAMEM Buffer</span>
+                      </label>
+                      {activeNode.dmaEnabled && (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            min={256}
+                            step={256}
+                            value={activeNode.dmaBufferBytes || 2048}
+                            onChange={(e) =>
+                              onUpdateNode(activeNode.id, {
+                                dmaBufferBytes: Math.max(256, Number(e.target.value) || 2048),
+                              })
+                            }
+                            className="w-20 h-[24px] px-1.5 rounded-[4px] border border-[#D1D1D1] bg-white font-mono-code text-[11px] text-right"
+                          />
+                          <span className="text-[#616161] text-[10.5px]">B</span>
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center gap-2">
                     <span className="w-[82px] text-[#616161] shrink-0">Timer Hook</span>
                     <span className="font-mono-code text-[11.5px] text-[#424242] truncate">
@@ -356,9 +493,21 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({
 
               {/* Guard / Trigger Conditions */}
               <section className="pt-2 border-t border-[#E1DFDD]">
-                <h3 className="text-[12.5px] font-semibold text-[#242424] mb-2">
-                  Guard / Trigger Conditions
-                </h3>
+                <div className="flex items-center justify-between mb-2">
+                  <h3 className="text-[12.5px] font-semibold text-[#242424]">
+                    Guard / Trigger Conditions
+                  </h3>
+                  {activeNode.type !== 'entry' &&
+                    project.transitions.filter((t) => t.source === activeNode.id).length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => onNormalizePriorities(activeNode.id)}
+                        className="px-1.5 py-0.5 rounded-[3px] border border-[#D1D1D1] bg-white hover:bg-[#F5F5F5] text-[10px] text-[#424242] cursor-pointer"
+                      >
+                        Fix Prio 1..N
+                      </button>
+                    )}
+                </div>
                 <div className="space-y-2">
                   {relatedTransitions.map(({ tr, label }) => (
                     <MiniCodeCard

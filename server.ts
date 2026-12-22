@@ -16,6 +16,25 @@ const PORT_ALLOWLIST_REGEX =
   /^(\/dev\/tty[A-Za-z0-9._-]+|\/dev\/cu\.[A-Za-z0-9._-]+|COM\d{1,3}|usb:[A-Za-z0-9._:/-]+)$/;
 
 const sseClients = new Set<express.Response>();
+let activeJob: { id: string; kind: 'build' | 'flash'; startedAt: number } | null = null;
+
+function makeJobId(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function serverLog(
+  level: 'info' | 'warn' | 'error',
+  scope: string,
+  message: string,
+  meta?: Record<string, unknown>
+) {
+  const ts = new Date().toISOString();
+  const suffix = meta ? ` ${JSON.stringify(meta)}` : '';
+  const line = `[${ts}] [${level.toUpperCase()}] [${scope}] ${message}${suffix}`;
+  if (level === 'error') console.error(line);
+  else if (level === 'warn') console.warn(line);
+  else console.log(line);
+}
 
 function broadcastSse(event: string, payload: Record<string, unknown>) {
   const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
@@ -47,6 +66,17 @@ function isValidProjectPayload(body: unknown): body is FsmProject {
   );
 }
 
+async function writeFileIfChanged(filePath: string, content: string): Promise<boolean> {
+  try {
+    const existing = await fs.readFile(filePath, 'utf8');
+    if (existing === content) return false;
+  } catch {
+    // File doesn't exist yet or unreadable — write fresh
+  }
+  await fs.writeFile(filePath, content, 'utf8');
+  return true;
+}
+
 async function ensureSketchFiles(project: FsmProject) {
   await fs.mkdir(SKETCH_DIR, { recursive: true });
   await fs.mkdir(BUILD_DIR, { recursive: true });
@@ -70,13 +100,22 @@ async function ensureSketchFiles(project: FsmProject) {
     SKETCH_DIR
   );
 
-  await Promise.all([
-    fs.writeFile(dirInoFile, bundle.ino, 'utf8'),
-    fs.writeFile(cppFile, bundle.cpp, 'utf8'),
-    fs.writeFile(pinHeaderFile, bundle.pinConfigH, 'utf8'),
+  const [inoChanged, cppChanged, hdrChanged] = await Promise.all([
+    writeFileIfChanged(dirInoFile, bundle.ino),
+    writeFileIfChanged(cppFile, bundle.cpp),
+    writeFileIfChanged(pinHeaderFile, bundle.pinConfigH),
   ]);
 
-  return { bundle, cppFile, dirInoFile };
+  return {
+    bundle,
+    cppFile,
+    dirInoFile,
+    filesUpdated: [
+      ...(inoChanged ? ['sketch.ino'] : []),
+      ...(cppChanged ? ['statechart_generated.cpp'] : []),
+      ...(hdrChanged ? ['pin_config.h'] : []),
+    ],
+  };
 }
 
 interface SpawnResult {
@@ -84,59 +123,101 @@ interface SpawnResult {
   stdout: string;
   stderr: string;
   enoent: boolean;
+  timedOut: boolean;
 }
 
 function runProcess(
   command: string,
   args: string[],
-  onLine?: (stream: 'stdout' | 'stderr', line: string) => void
+  onLine?: (stream: 'stdout' | 'stderr', line: string) => void,
+  timeoutMs = 120_000
 ): Promise<SpawnResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
+    let pendingOut = '';
+    let pendingErr = '';
     let settled = false;
+    let timedOut = false;
 
     const child = spawn(command, args, { shell: false });
+
+    const flushPending = () => {
+      if (pendingOut && onLine) onLine('stdout', pendingOut);
+      if (pendingErr && onLine) onLine('stderr', pendingErr);
+      pendingOut = '';
+      pendingErr = '';
+    };
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      if (onLine) onLine('stderr', `[Process] Timeout after ${Math.round(timeoutMs / 1000)}s — terminating.`);
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      setTimeout(() => {
+        if (!settled) {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      }, 2000);
+    }, timeoutMs);
+
+    const handleChunk = (stream: 'stdout' | 'stderr', chunk: Buffer) => {
+      const text = chunk.toString('utf8');
+      if (stream === 'stdout') {
+        stdout += text;
+        pendingOut += text;
+        const lines = pendingOut.split(/\r?\n/);
+        pendingOut = lines.pop() ?? '';
+        if (onLine) {
+          for (const line of lines) if (line) onLine('stdout', line);
+        }
+      } else {
+        stderr += text;
+        pendingErr += text;
+        const lines = pendingErr.split(/\r?\n/);
+        pendingErr = lines.pop() ?? '';
+        if (onLine) {
+          for (const line of lines) if (line) onLine('stderr', line);
+        }
+      }
+    };
 
     child.on('error', (err: NodeJS.ErrnoException) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      flushPending();
       resolve({
         code: -1,
         stdout,
         stderr: err.message,
         enoent: err.code === 'ENOENT',
+        timedOut,
       });
     });
 
-    child.stdout.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      stdout += text;
-      if (onLine) {
-        for (const line of text.split(/\r?\n/)) {
-          if (line) onLine('stdout', line);
-        }
-      }
-    });
-
-    child.stderr.on('data', (chunk: Buffer) => {
-      const text = chunk.toString('utf8');
-      stderr += text;
-      if (onLine) {
-        for (const line of text.split(/\r?\n/)) {
-          if (line) onLine('stderr', line);
-        }
-      }
-    });
+    child.stdout.on('data', (chunk: Buffer) => handleChunk('stdout', chunk));
+    child.stderr.on('data', (chunk: Buffer) => handleChunk('stderr', chunk));
 
     child.on('close', (code) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
+      flushPending();
       resolve({
-        code: code ?? 0,
+        code: timedOut ? -2 : (code ?? 0),
         stdout,
         stderr,
         enoent: false,
+        timedOut,
       });
     });
   });
@@ -171,7 +252,22 @@ function parseTeensySizeOutput(output: string) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
+  app.use(
+    (
+      err: Error & { status?: number },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (err && (err instanceof SyntaxError || err.status === 400)) {
+        serverLog('warn', 'http', 'Malformed JSON request body', { error: err.message });
+        res.status(400).json({ ok: false, error: 'Malformed JSON request body' });
+        return;
+      }
+      next(err);
+    }
+  );
 
   app.get('/api/stream', (req, res) => {
     res.setHeader('Content-Type', 'text/event-stream');
@@ -222,12 +318,12 @@ async function startServer() {
   });
 
   app.get('/api/ports', async (_req, res) => {
-    const result = await runProcess('arduino-cli', [
-      'board',
-      'list',
-      '--format',
-      'json',
-    ]);
+    const result = await runProcess(
+      'arduino-cli',
+      ['board', 'list', '--format', 'json'],
+      undefined,
+      15_000
+    );
     if (result.enoent) {
       res.json({
         cliAvailable: false,
@@ -260,6 +356,19 @@ async function startServer() {
   });
 
   app.post('/api/build', async (req, res) => {
+    const jobId = makeJobId('build');
+    const startedAt = Date.now();
+    const isClean =
+      req.query.clean === 'true' ||
+      Boolean((req.body as { clean?: unknown } | null)?.clean);
+
+    if (activeJob) {
+      const msg = `[Build] Another ${activeJob.kind} job (${activeJob.id}) is currently running. Please wait.`;
+      serverLog('warn', jobId, msg);
+      res.status(409).json({ ok: false, busy: true, error: msg });
+      return;
+    }
+
     if (!isValidProjectPayload(req.body)) {
       res.status(400).json({ error: 'Invalid FSM project payload' });
       return;
@@ -269,14 +378,16 @@ async function startServer() {
     const errors = problems.filter((p) => p.severity === 'error');
     if (errors.length > 0) {
       const logLines = [
-        `[DRC] Build aborted: ${errors.length} critical validation error(s) detected.`,
+        `[DRC][${jobId}] Build aborted: ${errors.length} critical validation error(s) detected.`,
         ...errors.map((e) => `  [${e.code}] ${e.title}: ${e.message}`),
       ];
       for (const line of logLines) {
         broadcastSse('build-log', { stream: 'stderr', line });
       }
+      serverLog('warn', jobId, 'Build blocked by DRC', { errorsCount: errors.length });
       res.status(422).json({
         ok: false,
+        jobId,
         blockedByDrc: true,
         problems,
         logs: logLines,
@@ -284,13 +395,32 @@ async function startServer() {
       return;
     }
 
+    activeJob = { id: jobId, kind: 'build', startedAt };
     try {
-      await ensureSketchFiles(req.body);
       const logs: string[] = [];
       const emit = (stream: 'stdout' | 'stderr', line: string) => {
         logs.push(line);
         broadcastSse('build-log', { stream, line });
       };
+
+      if (isClean) {
+        emit('stdout', `[${jobId}] Clean build requested — clearing build output directory.`);
+        await fs.rm(BUILD_DIR, { recursive: true, force: true }).catch(() => {});
+        await fs.mkdir(BUILD_DIR, { recursive: true });
+      }
+
+      const { filesUpdated } = await ensureSketchFiles(req.body);
+      emit(
+        'stdout',
+        `[${jobId}] Sketch sync: ${
+          filesUpdated.length > 0 ? `updated ${filesUpdated.join(', ')}` : 'no file changes (cache friendly)'
+        }.`
+      );
+      serverLog('info', jobId, 'Starting arduino-cli compile', {
+        project: req.body.name,
+        clean: isClean,
+        filesUpdated,
+      });
 
       const cmdArgs = [
         'compile',
@@ -298,15 +428,21 @@ async function startServer() {
         'teensy:avr:teensy41',
         '--output-dir',
         BUILD_DIR,
+        ...(isClean ? ['--clean'] : []),
         SKETCH_DIR,
       ];
       emit('stdout', `$ arduino-cli ${cmdArgs.join(' ')}`);
 
-      const cliRes = await runProcess('arduino-cli', cmdArgs, emit);
+      const cliRes = await runProcess('arduino-cli', cmdArgs, emit, 180_000);
+      const durationMs = Date.now() - startedAt;
+
       if (cliRes.enoent) {
-        emit('stderr', '[Build] arduino-cli binary not found on host PATH.');
+        emit('stderr', `[${jobId}] arduino-cli binary not found on host PATH.`);
+        serverLog('error', jobId, 'arduino-cli missing', { durationMs });
         res.status(503).json({
           ok: false,
+          jobId,
+          durationMs,
           compiler: 'arduino-cli',
           cliInstalled: false,
           logs,
@@ -346,8 +482,19 @@ async function startServer() {
         .then(() => true)
         .catch(() => false);
 
-      res.status(cliRes.code === 0 ? 200 : 422).json({
+      serverLog(cliRes.code === 0 ? 'info' : 'error', jobId, 'Compile finished', {
+        exitCode: cliRes.code,
+        timedOut: cliRes.timedOut,
+        durationMs,
+        hexReady: hexExists,
+      });
+
+      res.status(cliRes.code === 0 ? 200 : cliRes.timedOut ? 504 : 422).json({
         ok: cliRes.code === 0,
+        jobId,
+        durationMs,
+        clean: isClean,
+        timedOut: cliRes.timedOut,
         compiler: 'arduino-cli (teensy:avr:teensy41)',
         cliInstalled: true,
         exitCode: cliRes.code,
@@ -356,10 +503,16 @@ async function startServer() {
         metrics,
       });
     } catch (err) {
+      serverLog('error', jobId, 'Unexpected build exception', {
+        error: err instanceof Error ? err.message : String(err),
+      });
       res.status(500).json({
         ok: false,
+        jobId,
         error: err instanceof Error ? err.message : 'Build failed',
       });
+    } finally {
+      activeJob = null;
     }
   });
 
@@ -371,7 +524,10 @@ async function startServer() {
       );
       await fs.access(hexPath);
       res.download(hexPath, 'teensy41_fsm_firmware.hex');
-    } catch {
+    } catch (err) {
+      serverLog('warn', 'firmware', 'Firmware .hex requested but missing', {
+        error: err instanceof Error ? err.message : String(err),
+      });
       res.status(404).json({
         error: 'No compiled .hex firmware found. Run Build first.',
       });
@@ -379,6 +535,16 @@ async function startServer() {
   });
 
   app.post('/api/flash', async (req, res) => {
+    const jobId = makeJobId('flash');
+    const startedAt = Date.now();
+
+    if (activeJob) {
+      const msg = `[Flash] Another ${activeJob.kind} job (${activeJob.id}) is currently running. Please wait.`;
+      serverLog('warn', jobId, msg);
+      res.status(409).json({ ok: false, busy: true, error: msg });
+      return;
+    }
+
     const port =
       typeof (req.body as { port?: unknown })?.port === 'string'
         ? (req.body as { port: string }).port.trim()
@@ -387,35 +553,61 @@ async function startServer() {
     if (!PORT_ALLOWLIST_REGEX.test(port)) {
       res.status(400).json({
         ok: false,
+        jobId,
         error:
           'No valid hardware port selected. Connect a Teensy 4.1 USB port first.',
       });
       return;
     }
 
-    const logs: string[] = [];
-    const emit = (stream: 'stdout' | 'stderr', line: string) => {
-      logs.push(line);
-      broadcastSse('build-log', { stream, line });
-    };
+    activeJob = { id: jobId, kind: 'flash', startedAt };
+    try {
+      const logs: string[] = [];
+      const emit = (stream: 'stdout' | 'stderr', line: string) => {
+        logs.push(line);
+        broadcastSse('build-log', { stream, line });
+      };
 
-    const uploadArgs = [
-      'upload',
-      '-p',
-      port,
-      '--fqbn',
-      'teensy:avr:teensy41',
-      '--input-dir',
-      BUILD_DIR,
-    ];
-    emit('stdout', `$ arduino-cli ${uploadArgs.join(' ')}`);
+      const uploadArgs = [
+        'upload',
+        '-p',
+        port,
+        '--fqbn',
+        'teensy:avr:teensy41',
+        '--input-dir',
+        BUILD_DIR,
+      ];
+      emit('stdout', `$ arduino-cli ${uploadArgs.join(' ')}`);
+      serverLog('info', jobId, 'Starting upload', { port });
 
-    const cliRes = await runProcess('arduino-cli', uploadArgs, emit);
-    res.status(cliRes.code === 0 ? 200 : 500).json({
-      ok: cliRes.code === 0,
-      exitCode: cliRes.code,
-      logs,
-    });
+      const cliRes = await runProcess('arduino-cli', uploadArgs, emit, 60_000);
+      const durationMs = Date.now() - startedAt;
+      serverLog(cliRes.code === 0 ? 'info' : 'error', jobId, 'Upload finished', {
+        exitCode: cliRes.code,
+        timedOut: cliRes.timedOut,
+        durationMs,
+      });
+
+      res.status(cliRes.code === 0 ? 200 : cliRes.timedOut ? 504 : 500).json({
+        ok: cliRes.code === 0,
+        jobId,
+        durationMs,
+        timedOut: cliRes.timedOut,
+        exitCode: cliRes.code,
+        logs,
+      });
+    } catch (err) {
+      serverLog('error', jobId, 'Unexpected flash exception', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      res.status(500).json({
+        ok: false,
+        jobId,
+        error: err instanceof Error ? err.message : 'Flash failed',
+      });
+    } finally {
+      activeJob = null;
+    }
   });
 
   if (process.env.NODE_ENV === 'production') {

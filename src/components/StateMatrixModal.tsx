@@ -41,11 +41,41 @@ export const StateMatrixModal: React.FC<StateMatrixModalProps> = ({
                     <th className="py-2 px-3 font-semibold">Current State</th>
                     <th className="py-2 px-3 font-semibold">Priority</th>
                     <th className="py-2 px-3 font-semibold">Guard Expression (C++)</th>
+                    <th className="py-2 px-3 font-semibold">Action (Mealy)</th>
                     <th className="py-2 px-3 font-semibold">Next State</th>
                     <th className="py-2 px-3 font-semibold">Class</th>
                   </tr>
                 </thead>
                 <tbody>
+                  {(project.globalTransitions ?? [])
+                    .filter((gt) => gt.enabled)
+                    .map((gt) => {
+                      const dst = states.find((s) => s.id === gt.targetId);
+                      return (
+                        <tr key={gt.id} className="border-b border-[#F0F0F0] bg-[#FFF9F9]">
+                          <td className="py-1.5 px-3 font-mono-code font-semibold text-[#D13438]">
+                            * (ANY STATE)
+                          </td>
+                          <td className="py-1.5 px-3 font-mono-code text-[#616161]">
+                            G{gt.priority}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono-code text-[#008272]">
+                            {gt.guard || '<empty>'}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono-code text-[#424242] truncate max-w-[160px]">
+                            {gt.action || '—'}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono-code font-medium text-[#242424]">
+                            {dst?.name ?? gt.targetId} ({dst?.hexId})
+                          </td>
+                          <td className="py-1.5 px-3">
+                            <span className="px-1.5 py-0.5 rounded-[4px] text-[10.5px] font-medium bg-[#FDE7E9] text-[#D13438]">
+                              global
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   {project.transitions
                     .filter((t) => t.kind !== 'entry')
                     .map((tr) => {
@@ -64,10 +94,13 @@ export const StateMatrixModal: React.FC<StateMatrixModalProps> = ({
                             {src?.name ?? tr.source} ({src?.hexId})
                           </td>
                           <td className="py-1.5 px-3 font-mono-code text-[#616161]">
-                            P{tr.priority}
+                            {tr.isDefault ? 'ELSE' : `P${tr.priority}`}
                           </td>
                           <td className="py-1.5 px-3 font-mono-code text-[#008272]">
-                            {tr.guard || '<empty>'}
+                            {tr.isDefault ? 'else (default)' : tr.guard || '<empty>'}
+                          </td>
+                          <td className="py-1.5 px-3 font-mono-code text-[#424242] truncate max-w-[160px]">
+                            {tr.action || '—'}
                           </td>
                           <td className="py-1.5 px-3 font-mono-code font-medium text-[#242424]">
                             {dst?.name ?? tr.target} ({dst?.hexId})

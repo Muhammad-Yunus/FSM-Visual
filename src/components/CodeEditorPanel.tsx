@@ -15,7 +15,7 @@ interface CodeEditorPanelProps {
   onExportIno: () => void;
 }
 
-type CodeFileView = 'cpp' | 'pin_config' | 'ino';
+type CodeFileView = 'cpp' | 'pin_config' | 'ino' | 'class_h';
 
 const KEYWORDS = new Set([
   'enum',
@@ -121,6 +121,8 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
       ? bundle.cpp
       : activeFile === 'pin_config'
       ? bundle.pinConfigH
+      : activeFile === 'class_h'
+      ? bundle.cppClassH
       : bundle.ino;
 
   const handleCopy = async () => {
@@ -213,6 +215,18 @@ export const CodeEditorPanel: React.FC<CodeEditorPanelProps> = ({
             }`}
           >
             {projectName.replace(/\.fsm$/i, '')}.ino
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveFile('class_h')}
+            title="Standalone reusable C++17 class header (PlatformIO / unit tests)"
+            className={`px-2 py-0.5 rounded-[4px] cursor-pointer whitespace-nowrap ${
+              activeFile === 'class_h'
+                ? 'bg-white text-[#008272] font-semibold border border-[#E1DFDD]'
+                : 'text-[#616161] hover:text-[#242424]'
+            }`}
+          >
+            fsm_class.h
           </button>
         </div>
         <span className="hidden sm:inline-flex items-center gap-1 text-[10.5px] text-[#616161] whitespace-nowrap shrink-0">

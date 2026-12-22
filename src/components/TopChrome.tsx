@@ -13,7 +13,9 @@ import {
 import {
   AddSquare16Regular,
   ArrowDownload16Regular,
+  ArrowRedo16Regular,
   ArrowSync16Regular,
+  ArrowUndo16Regular,
   ArrowUpload16Regular,
   BookOpen16Regular,
   Braces16Regular,
@@ -25,7 +27,9 @@ import {
   DocumentCode16Regular,
   DocumentHeader16Regular,
   Flash16Regular,
+  FolderOpen16Regular,
   Grid16Regular,
+  History16Regular,
   LayoutColumnTwo16Regular,
   LayoutRowTwo16Regular,
   Organization16Regular,
@@ -54,6 +58,13 @@ interface TopChromeProps {
   isBuilding: boolean;
   isFlashing: boolean;
   onSaveProject: () => void;
+  versionsCount: number;
+  onOpenVersions: () => void;
+  onImportJson: () => void;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
   onToggleSimulate: () => void;
   onOpenStateMatrix: () => void;
   onVerify: () => void;
@@ -61,7 +72,7 @@ interface TopChromeProps {
   onFlashOnly: () => void;
   onAutoLayout: () => void;
   onAddState: () => void;
-  onExportBundle: (kind: 'ino' | 'cpp' | 'header' | 'json' | 'hex') => void;
+  onExportBundle: (kind: 'ino' | 'cpp' | 'header' | 'class' | 'json' | 'hex') => void;
   onResetProject: () => void;
   onToggleBottomPanel: () => void;
   onClearLogs: () => void;
@@ -83,6 +94,13 @@ export const TopChrome: React.FC<TopChromeProps> = ({
   isBuilding,
   isFlashing,
   onSaveProject,
+  versionsCount,
+  onOpenVersions,
+  onImportJson,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
   onToggleSimulate,
   onOpenStateMatrix,
   onVerify,
@@ -247,9 +265,12 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             <MenuPopover>
               <MenuList>
                 <MenuItem icon={<Save16Regular />} onClick={onSaveProject}>Save Project (Ctrl+S)</MenuItem>
+                <MenuItem icon={<History16Regular />} onClick={onOpenVersions}>Version History... (Ctrl+Shift+S)</MenuItem>
+                <MenuItem icon={<FolderOpen16Regular />} onClick={onImportJson}>Import FSM Project (.json)...</MenuItem>
                 <MenuItem icon={<DocumentCode16Regular />} onClick={() => onExportBundle('ino')}>Export Main Sketch (.ino)</MenuItem>
                 <MenuItem icon={<Code16Regular />} onClick={() => onExportBundle('cpp')}>Export statechart_generated.cpp</MenuItem>
                 <MenuItem icon={<DocumentHeader16Regular />} onClick={() => onExportBundle('header')}>Export pin_config.h</MenuItem>
+                <MenuItem icon={<Code16Regular />} onClick={() => onExportBundle('class')}>Export C++ Class (fsm_class.h)</MenuItem>
                 <MenuItem icon={<ArrowDownload16Regular />} onClick={() => onExportBundle('hex')}>Download Compiled Firmware (.hex)</MenuItem>
                 <MenuItem icon={<Braces16Regular />} onClick={() => onExportBundle('json')}>Export FSM Project (.json)</MenuItem>
                 <MenuItem icon={<ArrowSync16Regular />} onClick={onResetProject}>Reset to sensory_pipeline.fsm</MenuItem>
@@ -265,6 +286,8 @@ export const TopChrome: React.FC<TopChromeProps> = ({
             </MenuTrigger>
             <MenuPopover>
               <MenuList>
+                <MenuItem icon={<ArrowUndo16Regular />} disabled={!canUndo} onClick={onUndo}>Undo (Ctrl+Z)</MenuItem>
+                <MenuItem icon={<ArrowRedo16Regular />} disabled={!canRedo} onClick={onRedo}>Redo (Ctrl+Y)</MenuItem>
                 <MenuItem icon={<AddSquare16Regular />} onClick={onAddState}>Add Normal State</MenuItem>
                 <MenuItem icon={<Organization16Regular />} onClick={onAutoLayout}>Auto-Layout Statechart</MenuItem>
               </MenuList>
@@ -343,6 +366,20 @@ export const TopChrome: React.FC<TopChromeProps> = ({
           >
             Save
           </Button>
+          <Tooltip
+            content={`Save or load versions (${versionsCount} saved)`}
+            relationship="label"
+          >
+            <Button
+              size="small"
+              appearance="subtle"
+              icon={<History16Regular />}
+              onClick={onOpenVersions}
+              className="!text-[12px] !font-medium !text-[#323130] !h-[26px]"
+            >
+              {versionsCount > 0 ? `Versions (${versionsCount})` : 'Versions'}
+            </Button>
+          </Tooltip>
           <Button
             size="small"
             appearance={isSimulating ? 'secondary' : 'subtle'}
