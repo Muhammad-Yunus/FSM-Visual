@@ -13,21 +13,38 @@ if not exist "%PS_SCRIPT%" (
     exit /b 1
 )
 
-where pwsh.exe >nul 2>&1
-if %ERRORLEVEL% EQU 0 (
-    set "PS_EXE=pwsh.exe"
-) else (
-    where powershell.exe >nul 2>&1
-    if %ERRORLEVEL% EQU 0 (
-        set "PS_EXE=powershell.exe"
-    ) else (
-        echo [ERROR] Neither PowerShell 7 ^(pwsh.exe^) nor Windows PowerShell ^(powershell.exe^) was found on PATH.
-        pause
-        exit /b 1
+set "PS_EXE="
+
+rem 1. Prefer PowerShell 7 (pwsh.exe) via standard install locations or native PATH lookup
+if exist "%ProgramFiles%\PowerShell\7\pwsh.exe" set "PS_EXE=%ProgramFiles%\PowerShell\7\pwsh.exe"
+if not defined PS_EXE if exist "%ProgramFiles%\PowerShell\7-preview\pwsh.exe" set "PS_EXE=%ProgramFiles%\PowerShell\7-preview\pwsh.exe"
+if not defined PS_EXE if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe" set "PS_EXE=%LOCALAPPDATA%\Microsoft\WindowsApps\pwsh.exe"
+if not defined PS_EXE (
+    for %%I in (pwsh.exe) do (
+        if not defined PS_EXE if not "%%~$PATH:I"=="" set "PS_EXE=%%~$PATH:I"
     )
 )
 
-echo Launching FSM Visual Windows Installer using %PS_EXE%...
+rem 2. Fall back to Windows PowerShell 5.1 (powershell.exe) via full system paths or native PATH lookup
+if not defined PS_EXE if exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not defined PS_EXE if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "PS_EXE=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+if not defined PS_EXE if exist "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" set "PS_EXE=C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not defined PS_EXE (
+    for %%I in (powershell.exe) do (
+        if not defined PS_EXE if not "%%~$PATH:I"=="" set "PS_EXE=%%~$PATH:I"
+    )
+)
+
+if not defined PS_EXE (
+    echo [ERROR] Neither PowerShell 7 ^(pwsh.exe^) nor Windows PowerShell ^(powershell.exe^) could be located.
+    echo Checked PATH and standard folders under "%SystemRoot%" and "%ProgramFiles%\PowerShell".
+    echo Alternatively, run directly from PowerShell:
+    echo   powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%"
+    pause
+    exit /b 1
+)
+
+echo Launching FSM Visual Windows Installer using "%PS_EXE%"...
 "%PS_EXE%" -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%PS_SCRIPT%" %*
 set "EXIT_CODE=%ERRORLEVEL%"
 
